@@ -1,0 +1,76 @@
+import { useApp } from '../state/store';
+import { NAV_ICONS, IconSparkle } from './Icons';
+
+const NAV_DEFS = {
+  user: [
+    { page: 'dashboard', label: 'Dashboard' }, { page: 'datasets', label: 'Datasets' }, { page: 'templates', label: 'Templates' },
+    { page: 'analyses', label: 'Analysis' }, { page: 'reports', label: 'Reports' }, { page: 'settings', label: 'Settings' },
+  ],
+  admin: [
+    { page: 'dashboard', label: 'Dashboard' }, { page: 'users', label: 'Users' }, { page: 'teams', label: 'Teams' },
+    { page: 'templates', label: 'Templates' }, { page: 'certification', label: 'Dataset Certification' },
+    { page: 'requests', label: 'Analysis Requests' }, { page: 'reports', label: 'Reports' }, { page: 'settings', label: 'Settings' },
+  ],
+};
+
+export default function Sidebar({ page, goPage }) {
+  const { state, dispatch, currentUser } = useApp();
+  const list = NAV_DEFS[state.role];
+  const u = currentUser();
+
+  const profileName = state.authUser?.name || (state.role === 'admin' ? 'Hetvi Thakkar' : (u ? u.name : 'Hetvi Thakkar'));
+  const profileRole = state.role === 'admin' ? 'Organization Admin' : (u ? u.roleTitle : 'Analyst');
+  const initials = profileName.split(' ').map((s) => s[0]).slice(0, 2).join('');
+
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <div className="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></svg>
+        </div>
+        <div>
+          <div className="brand-name">Datanova</div>
+          <div className="brand-sub">Data Engine</div>
+        </div>
+      </div>
+
+      <div className="role-pills">
+        <button className={'role-pill' + (state.role === 'user' ? ' active' : '')} onClick={() => dispatch({ type: 'SET_ROLE', role: 'user' })}>User</button>
+        <button className={'role-pill' + (state.role === 'admin' ? ' active' : '')} onClick={() => dispatch({ type: 'SET_ROLE', role: 'admin' })}>Admin</button>
+      </div>
+
+      <nav className="nav-group">
+        {list.map((item) => {
+          const Icon = NAV_ICONS[item.page];
+          return (
+            <button key={item.page} className={'nav-item' + (page === item.page ? ' active' : '')} onClick={() => goPage(item.page)}>
+              <Icon />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="sidebar-spacer" />
+
+      <div className="sidebar-cta">
+        <h4>Upgrade to Pro</h4>
+        <p>Unlock larger datasets and advanced model tuning.</p>
+        <button onClick={() => dispatch({ type: 'ADD_TOAST', id: Math.random().toString(36), msg: 'Pro plans are coming soon.' })}>
+          <IconSparkle style={{ width: 12, height: 12, marginRight: 4 }} />Learn more
+        </button>
+      </div>
+
+      <div className="profile-block">
+        <div className="avatar">{initials}</div>
+        <div className="profile-info">
+          <div className="profile-name">{profileName}</div>
+          <div className="profile-role">{profileRole}</div>
+        </div>
+        <button className="logout-btn" title="Log out" onClick={() => dispatch({ type: 'LOGOUT' })}>
+          <svg viewBox="0 0 24 24" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></svg>
+        </button>
+      </div>
+    </aside>
+  );
+}
