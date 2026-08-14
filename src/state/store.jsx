@@ -1,5 +1,6 @@
-import { createContext, useContext, useReducer, useCallback, useMemo } from 'react';
+import { createContext, useContext, useReducer, useCallback, useMemo, useEffect, useState } from 'react';
 import { STEP_ORDER, recomputeDtypes, currentStats, guessTargetColumn, runCleanStep as runCleanStepUtil } from '../lib/dataUtils';
+import { authApi, getToken, setToken, clearToken } from '../lib/api';
 
 const initialCleaningStatus = { inspect: 'pending', missing: 'pending', duplicates: 'pending', encoding: 'pending', scaling: 'pending', outliers: 'pending', ready: 'pending' };
 
@@ -26,9 +27,9 @@ const initialState = {
   role: 'user',
   currentUserId: 'u1',
   authed: false,
-  authUser: null, 
-  accountType: 'team', 
-  theme: 'dark', 
+  authUser: null,
+  accountType: 'team',
+  theme: 'dark',
   accent: 0,
 
   teams: [
@@ -81,6 +82,8 @@ function reducer(state, action) {
       return { ...state, role: action.role };
 
     case 'LOGIN':
+      // action.user now comes from MongoDB via the backend (see Login.jsx),
+      // and carries a real id/role/accountType instead of being invented client-side.
       return {
         ...state, authed: true, role: action.role || state.role, authUser: action.user,
         accountType: action.accountType || state.accountType,
@@ -88,6 +91,7 @@ function reducer(state, action) {
       };
 
     case 'LOGOUT':
+      clearToken();
       return { ...state, authed: false, authUser: null };
 
     case 'SET_THEME':
@@ -235,11 +239,33 @@ const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+  // Tracks whether we've finished checking for an existing MongoDB-backed
+  // session on page load, so the Login screen doesn't flash before we know.
+  const [authChecking, setAuthChecking] = useState(true);
 
   const toast = useCallback((msg) => {
     const id = Math.random().toString(36).slice(2);
     dispatch({ type: 'ADD_TOAST', id, msg });
     setTimeout(() => dispatch({ type: 'REMOVE_TOAST', id }), 2600);
+  }, []);
+
+  // On first load, if a token is saved from a previous session, ask the
+  // backend who it belongs to and log back in automatically. If the token
+  // is missing/expired, this just quietly leaves the user on the Login page.
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
+    authApi.me()
+      .then(({ user }) => {
+        dispatch({ type: 'LOGIN', role: user.role, accountType: user.accountType, user });
+      })
+      .catch(() => {
+        clearToken();
+      })
+      .finally(() => setAuthChecking(false));
   }, []);
 
   const helpers = useMemo(() => ({
@@ -260,7 +286,7 @@ export function AppProvider({ children }) {
     isSolo: () => state.accountType === 'solo',
   }), [state]);
 
-  const value = useMemo(() => ({ state, dispatch, toast, ...helpers }), [state, toast, helpers]);
+  const value = useMemo(() => ({ state, dispatch, toast, authChecking, ...helpers }), [state, toast, authChecking, helpers]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

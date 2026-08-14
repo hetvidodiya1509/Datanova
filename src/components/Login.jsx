@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../state/store';
+import { authApi, setToken } from '../lib/api';
 import { IconSparkle, IconCheck, IconUsers, IconTeams } from './Icons';
 
 const FEATURES = [
@@ -22,7 +23,7 @@ export default function Login() {
 
   const effectiveAccountType = role === 'admin' ? 'team' : accountType;
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     setError(null);
     if (mode === 'signup' && !name.trim()) { setError('Please enter your full name.'); return; }
@@ -30,21 +31,36 @@ export default function Login() {
     if (!password || password.length < 4) { setError('Password must be at least 4 characters.'); return; }
 
     setLoading(true);
-    setTimeout(() => {
-      const displayName = mode === 'signup' ? name.trim() : (name.trim() || email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()));
-      dispatch({ type: 'LOGIN', role, accountType: effectiveAccountType, user: { name: displayName, email: email.trim() } });
-      toast(`Welcome${mode === 'signup' ? '' : ' back'}, ${displayName.split(' ')[0]}!`);
+    try {
+      const payload = mode === 'signup'
+        ? await authApi.signup({ name: name.trim(), email: email.trim(), password, role, accountType: effectiveAccountType })
+        : await authApi.login({ email: email.trim(), password });
+
+      const { token, user } = payload;
+      setToken(token);
+      dispatch({ type: 'LOGIN', role: user.role, accountType: user.accountType, user });
+      toast(`Welcome${mode === 'signup' ? '' : ' back'}, ${user.name.split(' ')[0]}!`);
+    } catch (err) {
+      // err.message comes straight from the backend (e.g. "Invalid email or password.")
+      setError(err.message || 'Something went wrong. Please try again.');
+    } finally {
       setLoading(false);
-    }, 550);
+    }
   };
 
-  const quickDemo = (asRole) => {
+  const quickDemo = async (asRole) => {
     setLoading(true);
-    setTimeout(() => {
-      dispatch({ type: 'LOGIN', role: asRole, accountType: asRole === 'admin' ? 'team' : accountType, user: { name: 'Hetvi Thakkar', email: 'hetvi.t@datanova.demo' } });
+    setError(null);
+    try {
+      const { token, user } = await authApi.demo({ role: asRole });
+      setToken(token);
+      dispatch({ type: 'LOGIN', role: user.role, accountType: user.accountType, user });
       toast('Signed in with demo account.');
+    } catch (err) {
+      setError(err.message || 'Could not start the demo account.');
+    } finally {
       setLoading(false);
-    }, 350);
+    }
   };
 
   return (

@@ -15,7 +15,10 @@ const NAV_DEFS = {
 
 export default function Sidebar({ page, goPage }) {
   const { state, dispatch, currentUser } = useApp();
-  const list = NAV_DEFS[state.role];
+  // state.role now comes from the real logged-in MongoDB user (set on LOGIN),
+  // so nav items are always correct for whoever is actually signed in —
+  // no more manually toggling between User/Admin views.
+  const list = NAV_DEFS[state.role] || NAV_DEFS.user;
   const u = currentUser();
 
   const profileName = state.authUser?.name || (state.role === 'admin' ? 'Hetvi Thakkar' : (u ? u.name : 'Hetvi Thakkar'));
@@ -34,9 +37,9 @@ export default function Sidebar({ page, goPage }) {
         </div>
       </div>
 
-      <div className="role-pills">
-        <button className={'role-pill' + (state.role === 'user' ? ' active' : '')} onClick={() => dispatch({ type: 'SET_ROLE', role: 'user' })}>User</button>
-        <button className={'role-pill' + (state.role === 'admin' ? ' active' : '')} onClick={() => dispatch({ type: 'SET_ROLE', role: 'admin' })}>Admin</button>
+      <div className="role-pills" style={{ pointerEvents: 'none' }}>
+        <span className={'role-pill' + (state.role === 'user' ? ' active' : '')}>User</span>
+        <span className={'role-pill' + (state.role === 'admin' ? ' active' : '')}>Admin</span>
       </div>
 
       <nav className="nav-group">
