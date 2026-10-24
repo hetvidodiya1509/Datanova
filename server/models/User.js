@@ -10,6 +10,8 @@ const userSchema = new mongoose.Schema(
     accountType: { type: String, enum: ['solo', 'team'], default: 'solo' },
     teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', default: null },
     roleTitle: { type: String, default: 'Analyst', trim: true }, // e.g. 'Analyst', 'Team Leader'
+    plan: { type: String, enum: ['free', 'pro', 'enterprise'], default: 'free' },
+    planExpiresAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -36,6 +38,8 @@ userSchema.methods.toSafeObject = function () {
     accountType: this.accountType,
     teamId: this.teamId || null,
     roleTitle: this.roleTitle,
+    plan: this.plan || 'free',
+    planExpiresAt: this.planExpiresAt || null,
   };
 };
 

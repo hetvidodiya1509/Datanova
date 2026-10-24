@@ -8,6 +8,12 @@ const initialState = {
   fileName: null,
   rawData: [],
   data: [],
+  // Snapshot of `data` taken right after the "encoding" step finishes — the
+  // last point where values are still real/human-readable, before scaling
+  // and outlier-capping turn them into z-scores. Reports/Visual Reports use
+  // this instead of `data` so numbers in the report are actually meaningful.
+  preScaleData: [],
+  preScaleColumns: [],
   columns: [],
   dtypes: {},
   targetColumn: null,
@@ -23,12 +29,15 @@ const initialState = {
   activityLog: [],
   trainedOnRows: 0,
   training: { running: false, progress: 0, log: [] },
+  savedDatasetId: null, // MongoDB _id once this dataset has been saved (post-cleaning)
 
   role: 'user',
   currentUserId: 'u1',
   authed: false,
   authUser: null,
   accountType: 'team',
+  plan: 'free',
+  planExpiresAt: null,
   theme: 'dark',
   accent: 0,
 
@@ -87,12 +96,23 @@ function reducer(state, action) {
       return {
         ...state, authed: true, role: action.role || state.role, authUser: action.user,
         accountType: action.accountType || state.accountType,
+        plan: action.user?.plan || 'free',
+        planExpiresAt: action.user?.planExpiresAt || null,
         activityLog: [{ text: `Signed in as ${action.user.name}`, tone: 'ok', ts: Date.now() }, ...state.activityLog].slice(0, 12),
+      };
+
+    case 'SET_PLAN':
+      return {
+        ...state,
+        plan: action.plan,
+        planExpiresAt: action.planExpiresAt || null,
+        authUser: state.authUser ? { ...state.authUser, plan: action.plan, planExpiresAt: action.planExpiresAt } : null,
+        activityLog: [{ text: `Subscription upgraded to ${action.plan.toUpperCase()} plan`, tone: 'ok', ts: Date.now() }, ...state.activityLog].slice(0, 12),
       };
 
     case 'LOGOUT':
       clearToken();
-      return { ...state, authed: false, authUser: null };
+      return { ...state, authed: false, authUser: null, plan: 'free', planExpiresAt: null };
 
     case 'SET_THEME':
       return { ...state, theme: action.theme };
@@ -108,6 +128,7 @@ function reducer(state, action) {
         fileName,
         rawData: rows,
         data: rows,
+        preScaleData: [], preScaleColumns: [], // reset — captured fresh once encoding runs
         columns,
         dtypes,
         before: { missing: st.missing, duplicates: st.duplicates },
@@ -117,8 +138,42 @@ function reducer(state, action) {
         trainedModels: [], bestModel: null,
         activeCleanStep: 'inspect',
         preview: { page: 1, pageSize: 8, search: '', sortCol: null, sortDir: 1 },
+        savedDatasetId: null, // fresh upload — not saved to the backend yet
       };
     }
+
+    // Loads a dataset previously saved to MongoDB (already cleaned) back
+    // into the working state, so the user can pick up where they left off.
+    case 'LOAD_SAVED_DATASET': {
+      const d = action.payload;
+      return {
+        ...state,
+        fileName: d.fileName,
+        rawData: d.data,
+        data: d.data,
+        // Falls back to d.data/d.columns for datasets saved before this
+        // field existed, so older saved datasets don't break — reports on
+        // those will just be less precise until re-saved.
+        preScaleData: (d.preScaleData && d.preScaleData.length) ? d.preScaleData : d.data,
+        preScaleColumns: (d.preScaleColumns && d.preScaleColumns.length) ? d.preScaleColumns : d.columns,
+        columns: d.columns,
+        dtypes: d.dtypes || {},
+        targetColumn: d.targetColumn || null,
+        before: d.before || { missing: 0, duplicates: 0 },
+        cleaningStatus: (d.cleaningStatus && Object.keys(d.cleaningStatus).length) ? d.cleaningStatus : { ...initialCleaningStatus },
+        cleaningDetails: d.cleaningDetails || {},
+        activeCleanStep: 'inspect',
+        datasetCertification: d.certification || { status: 'draft', rejectionReason: null, submittedAt: null },
+        trainedModels: d.trainedModels || [], bestModel: d.bestModel || null,
+        featureCols: d.featureCols || [], classes: d.classes || null, trainedOnRows: d.trainedOnRows || 0,
+        preview: { page: 1, pageSize: 8, search: '', sortCol: null, sortDir: 1 },
+        savedDatasetId: d.id,
+      };
+    }
+
+    // Marks the current in-progress dataset as persisted, after a successful save.
+    case 'SET_SAVED_DATASET_ID':
+      return { ...state, savedDatasetId: action.id, datasetCertification: action.certification || state.datasetCertification };
 
     case 'RUN_CLEAN_STEP': {
       const key = action.key;
@@ -133,11 +188,19 @@ function reducer(state, action) {
       const datasetCertification = (key === 'ready' && isSolo)
         ? { status: 'certified', rejectionReason: null, submittedAt: Date.now() }
         : state.datasetCertification;
+      // Snapshot the data right as "encoding" finishes — fully cleaned
+      // (missing handled, duplicates gone, categoricals encoded) but still
+      // in real units, before "scaling" turns everything into z-scores.
+      // This is what Reports/Visual Reports use instead of the final data.
+      const preScaleSnapshot = key === 'encoding'
+        ? { preScaleData: result.data, preScaleColumns: result.columns }
+        : {};
       return {
         ...state,
         data: result.data,
         columns: result.columns,
         dtypes,
+        ...preScaleSnapshot,
         cleaningDetails: { ...state.cleaningDetails, [key]: result.detail },
         cleaningStatus: { ...state.cleaningStatus, [key]: 'done' },
         activeCleanStep: STEP_ORDER[nextIdx] || key,
@@ -284,6 +347,9 @@ export function AppProvider({ children }) {
     isReady: () => state.cleaningStatus.ready === 'done',
     hasModel: () => !!state.bestModel,
     isSolo: () => state.accountType === 'solo',
+    isPro: () => state.plan === 'pro' || state.plan === 'enterprise' || state.role === 'admin',
+    isEnterprise: () => state.plan === 'enterprise' || state.role === 'admin',
+    isFree: () => state.plan === 'free' && state.role !== 'admin',
   }), [state]);
 
   const value = useMemo(() => ({ state, dispatch, toast, authChecking, ...helpers }), [state, toast, authChecking, helpers]);

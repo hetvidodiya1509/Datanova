@@ -4,12 +4,14 @@ import { NAV_ICONS, IconSparkle } from './Icons';
 const NAV_DEFS = {
   user: [
     { page: 'dashboard', label: 'Dashboard' }, { page: 'datasets', label: 'Datasets' }, { page: 'templates', label: 'Templates' },
-    { page: 'analyses', label: 'Analysis' }, { page: 'reports', label: 'Reports' }, { page: 'settings', label: 'Settings' },
+    { page: 'analyses', label: 'Analysis' }, { page: 'reports', label: 'Reports' }, { page: 'visuals', label: 'Visual Reports' },
+    { page: 'settings', label: 'Settings' },
   ],
   admin: [
     { page: 'dashboard', label: 'Dashboard' }, { page: 'users', label: 'Users' }, { page: 'teams', label: 'Teams' },
     { page: 'templates', label: 'Templates' }, { page: 'certification', label: 'Dataset Certification' },
-    { page: 'requests', label: 'Analysis Requests' }, { page: 'reports', label: 'Reports' }, { page: 'settings', label: 'Settings' },
+    { page: 'requests', label: 'Analysis Requests' }, { page: 'reports', label: 'Reports' }, { page: 'visuals', label: 'Visual Reports' },
+    { page: 'settings', label: 'Settings' },
   ],
 };
 
@@ -44,7 +46,9 @@ export default function Sidebar({ page, goPage }) {
 
       <nav className="nav-group">
         {list.map((item) => {
-          const Icon = NAV_ICONS[item.page];
+          // Fallback to the Reports icon if this nav key has no dedicated
+          // icon yet (avoids a crash on newly added pages like 'visuals').
+          const Icon = NAV_ICONS[item.page] || NAV_ICONS.reports;
           return (
             <button key={item.page} className={'nav-item' + (page === item.page ? ' active' : '')} onClick={() => goPage(item.page)}>
               <Icon />
@@ -56,12 +60,17 @@ export default function Sidebar({ page, goPage }) {
 
       <div className="sidebar-spacer" />
 
-      <div className="sidebar-cta">
-        <h4>Upgrade to Pro</h4>
-        <p>Unlock larger datasets and advanced model tuning.</p>
-        <button onClick={() => dispatch({ type: 'ADD_TOAST', id: Math.random().toString(36), msg: 'Pro plans are coming soon.' })}>
-          <IconSparkle style={{ width: 12, height: 12, marginRight: 4 }} />Learn more
-        </button>
+      <div
+        className="sidebar-cta"
+        onClick={() => goPage('pricing')}
+        style={{
+          cursor: 'pointer',
+          outline: page === 'pricing' ? '2px solid var(--teal)' : 'none',
+          outlineOffset: 2,
+        }}
+      >
+        <h4>Let's upgrade!</h4>
+        <p style={{ marginBottom: 0 }}>View subscription plans.</p>
       </div>
 
       <div className="profile-block">

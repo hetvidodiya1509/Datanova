@@ -180,11 +180,17 @@ export function runCleanStep(key, { data, columns, dtypes, targetColumn }) {
       if (c === targetColumn) return;
       const d = dtypes[c];
       if (!d || d.type !== 'numeric') return;
+      // Binary columns (e.g. one-hot dummies) have no meaningful outliers. With IQR capping, a dummy whose
+      // ones are < 25% of rows has q1 === q3, so every "1" counted as an outlier and was capped to 0 —
+      // wiping the whole column to a constant.
+      if (d.unique <= 2) return;
       const vals = data.map((r) => Number(r[c])).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
       if (vals.length < 4) return;
       const q1 = vals[Math.floor(vals.length * 0.25)];
       const q3 = vals[Math.floor(vals.length * 0.75)];
       const iqr = q3 - q1;
+      // Same collapse can happen on skewed count-like columns (mostly one value): no spread, no outliers to cap.
+      if (iqr === 0) return;
       const lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr;
       nextData.forEach((r) => {
         const v = Number(r[c]);

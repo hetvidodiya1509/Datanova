@@ -26,9 +26,15 @@ export const IconChevron = (p) => (<svg {...base} {...p}><path d="M9 18l6-6-6-6"
 export const IconDot = (p) => (<svg {...base} {...p}><circle cx="12" cy="12" r="10" /></svg>);
 export const IconMoon = (p) => (<svg {...base} {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" /></svg>);
 export const IconSun = (p) => (<svg {...base} {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /></svg>);
+export const IconCrown = (p) => (<svg {...base} {...p}><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7z" /><circle cx="12" cy="19" r="1" /></svg>);
+export const IconZap = (p) => (<svg {...base} {...p}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>);
+export const IconBuilding = (p) => (<svg {...base} {...p}><rect x="4" y="2" width="16" height="20" rx="2" /><path d="M9 22v-4h6v4" /><path d="M8 6h.01" /><path d="M16 6h.01" /><path d="M8 10h.01" /><path d="M16 10h.01" /><path d="M8 14h.01" /><path d="M16 14h.01" /></svg>);
+export const IconLock = (p) => (<svg {...base} {...p}><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>);
+export const IconShield = (p) => (<svg {...base} {...p}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>);
+export const IconCreditCard = (p) => (<svg {...base} {...p}><rect x="1" y="4" width="22" height="16" rx="2" ry="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>);
 
 export const NAV_ICONS = {
   dashboard: IconDashboard, datasets: IconDatasets, analyses: IconAnalyses, reports: IconReports,
   settings: IconSettings, templates: IconTemplates, users: IconUsers, teams: IconTeams,
-  certification: IconCertification, requests: IconRequests,
+  certification: IconCertification, requests: IconRequests, pricing: IconCrown,
 };

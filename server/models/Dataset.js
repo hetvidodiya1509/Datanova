@@ -16,6 +16,12 @@ const datasetSchema = new mongoose.Schema(
     // of what the raw data looked like (counts only) for reporting purposes.
     data: { type: mongoose.Schema.Types.Mixed, default: [] },
 
+    // Snapshot taken right after cleaning finishes but before scaling /
+    // outlier-capping — still real, human-readable values. Reports/Visual
+    // Reports use this instead of `data`, since `data` may be z-scored.
+    preScaleData: { type: mongoose.Schema.Types.Mixed, default: [] },
+    preScaleColumns: { type: [String], default: [] },
+
     targetColumn: { type: String, default: null },
 
     before: {
@@ -68,6 +74,8 @@ datasetSchema.methods.toFull = function () {
     columns: this.columns,
     dtypes: this.dtypes,
     data: this.data,
+    preScaleData: this.preScaleData,
+    preScaleColumns: this.preScaleColumns,
     targetColumn: this.targetColumn,
     before: this.before,
     cleaningStatus: this.cleaningStatus,

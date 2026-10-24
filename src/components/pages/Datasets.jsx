@@ -1,6 +1,8 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import Papa from 'papaparse';
 import { useApp } from '../../state/store';
+import { datasetsApi } from '../../lib/api';
+import { useAi } from '../../lib/useAi';
 import { currentStats, getPreviewRows, isMissing, STEP_ORDER } from '../../lib/dataUtils';
 import { IconUpload, IconFile, IconCheck, IconEmptyBox, IconSearch, IconSparkle } from '../Icons';
 
@@ -30,8 +32,92 @@ export default function Datasets({ sub, goSub }) {
   );
 }
 
+function SavedDatasetsList({ onLoaded }) {
+  const { state, dispatch, toast } = useApp();
+  const [datasets, setDatasets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingId, setLoadingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    datasetsApi.list()
+      .then(({ datasets }) => { if (!cancelled) setDatasets(datasets); })
+      .catch(() => { /* silent — this list is a convenience, not critical path */ })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const load = async (id) => {
+    setLoadingId(id);
+    try {
+      const { dataset } = await datasetsApi.get(id);
+      dispatch({ type: 'LOAD_SAVED_DATASET', payload: dataset });
+      toast(`Loaded "${dataset.fileName}".`);
+      onLoaded?.();
+    } catch (err) {
+      toast(err.message || 'Could not load this dataset.');
+    } finally {
+      setLoadingId(null);
+    }
+  };
+
+  const remove = async (d) => {
+    const ok = window.confirm(
+      `Delete "${d.fileName}" from your saved datasets?\n\nThis also removes its saved dashboard and any analysis requests for it. This can't be undone.`
+    );
+    if (!ok) return;
+    setDeletingId(d.id);
+    try {
+      await datasetsApi.remove(d.id);
+      setDatasets((prev) => prev.filter((x) => x.id !== d.id));
+      // If this is the dataset currently open, it no longer has a saved copy.
+      // The cleaned data stays on screen; it just isn't linked to the database any more.
+      if (state.savedDatasetId === d.id) {
+        dispatch({ type: 'SET_SAVED_DATASET_ID', id: null, certification: { status: 'draft', rejectionReason: null, submittedAt: null } });
+      }
+      toast(`Deleted "${d.fileName}".`);
+    } catch (err) {
+      toast(err.message || 'Could not delete this dataset.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  if (loading || datasets.length === 0) return null; // nothing saved yet — don't clutter the upload screen
+
+  return (
+    <div className="card" style={{ padding: 20 }}>
+      <div className="section-title" style={{ fontSize: 15, marginBottom: 2 }}>Your Saved Datasets</div>
+      <div className="section-sub" style={{ marginBottom: 12 }}>Cleaned datasets you've saved before — pick one up where you left off.</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {datasets.map((d) => (
+          <div key={d.id} className="queue-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+              {/* Fixed-size, non-shrinking icon slot so every row's text starts at the same x. */}
+              <span style={{ flexShrink: 0, display: 'inline-flex' }}><IconFile style={{ width: 18, height: 18 }} /></span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, wordBreak: 'break-word' }}>{d.fileName}</div>
+                <div className="section-sub">{d.rows.toLocaleString()} rows · {d.cols} columns · {d.certification.status}</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+              <button className="btn btn-secondary btn-sm" disabled={loadingId !== null || deletingId !== null} onClick={() => load(d.id)}>
+                {loadingId === d.id ? 'Loading…' : 'Load'}
+              </button>
+              <button className="btn btn-danger btn-sm" disabled={loadingId !== null || deletingId !== null} onClick={() => remove(d)}>
+                {deletingId === d.id ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function UploadTab({ goSub }) {
-  const { dispatch, toast } = useApp();
+  const { dispatch, toast, isFree } = useApp();
   const [drag, setDrag] = useState(false);
   const [progress, setProgress] = useState(null); // {name, pct, meta}
   const fileInput = useRef(null);
@@ -51,8 +137,15 @@ function UploadTab({ goSub }) {
       header: true, dynamicTyping: true, skipEmptyLines: true,
       complete: (results) => {
         clearInterval(timerRef.current);
-        const rows = results.data;
-        const columns = results.meta.fields || Object.keys(rows[0] || {});
+        const rawRows = results.data;
+        const columns = results.meta.fields || Object.keys(rawRows[0] || {});
+        let rows = rawRows;
+
+        if (isFree() && rawRows.length > 10000) {
+          rows = rawRows.slice(0, 10000);
+          toast(`Free plan limit: dataset capped to first 10,000 rows (original: ${rawRows.length.toLocaleString()}). Upgrade to Pro for up to 500k rows.`);
+        }
+
         dispatch({ type: 'LOAD_CSV', payload: { fileName: file.name, rows, columns } });
         const st = currentStats(rows, columns, {});
         setProgress({ name: file.name, pct: 100, meta: `Parsed ${st.rows.toLocaleString()} rows · ${st.cols} columns` });
@@ -61,12 +154,13 @@ function UploadTab({ goSub }) {
       },
       error: () => { clearInterval(timerRef.current); toast('Could not parse this file — check it is a valid CSV.'); },
     });
-  }, [dispatch, toast, goSub]);
+  }, [dispatch, toast, goSub, isFree]);
 
   return (
-    <div className="upload-shell">
+    <div className="upload-shell" style={{ display: 'flex', alignItems: 'flex-start', gap: 20, flexWrap: 'wrap' }}>
       <div
         className={'dropzone' + (drag ? ' drag' : '')}
+        style={{ flex: '1 1 420px' }}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
         onDragLeave={(e) => { e.preventDefault(); setDrag(false); }}
         onDrop={(e) => { e.preventDefault(); setDrag(false); if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]); }}
@@ -94,12 +188,39 @@ function UploadTab({ goSub }) {
           </div>
         )}
       </div>
+
+      <div style={{ flex: '1 1 320px' }}>
+        <SavedDatasetsList onLoaded={() => goSub('overview')} />
+      </div>
     </div>
   );
 }
 
 function OverviewTab() {
   const { state, dispatch, hasData } = useApp();
+
+  // Aggregates only — column names, counts, rates. Raw rows are never sent.
+  const st = hasData() ? currentStats(state.data, state.columns, state.dtypes) : null;
+  const aiFacts = useMemo(() => {
+    if (!st) return null;
+    const target = state.targetColumn;
+    return {
+      fileName: state.fileName,
+      rows: st.rows,
+      columns: st.cols,
+      missingValues: st.missing,
+      missingPercent: Number(st.missingPct.toFixed(1)),
+      duplicateRows: st.duplicates,
+      columnTypeCounts: st.typeCounts,
+      targetColumn: target || null,
+      targetUniqueValues: target && state.dtypes[target] ? state.dtypes[target].unique : null,
+      columnNames: state.columns.slice(0, 40).map((c) => ({ name: c, type: state.dtypes[c] ? state.dtypes[c].type : 'unknown' })),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.data, state.columns, state.dtypes, state.targetColumn, state.fileName]);
+  const ai = useAi('dataset-summary', aiFacts);
+  const aiDone = ai.status === 'done' && ai.data && Array.isArray(ai.data.points);
+
   if (!hasData()) {
     return (
       <div className="card"><div className="empty-state">
@@ -109,7 +230,6 @@ function OverviewTab() {
       </div></div>
     );
   }
-  const st = currentStats(state.data, state.columns, state.dtypes);
   const rows = getPreviewRows(state.data, state.columns, state.preview);
   const { page, pageSize, sortCol, sortDir } = state.preview;
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -155,14 +275,16 @@ function OverviewTab() {
             <div className="ai-avatar">✨</div>
             <div>
               <div className="ai-summary-title">AI Summary</div>
-              <div className="ai-summary-sub">Generated live from your data</div>
+              <div className="ai-summary-sub">{aiDone ? 'Written by Gemini from your dataset\u2019s statistics' : (ai.status === 'loading' ? 'Asking Gemini\u2026' : 'Generated live from your data')}</div>
             </div>
           </div>
           <ul className="ai-list">
-            <li><IconSparkle />This dataset has <b>{st.rows.toLocaleString()}</b> rows across <b>{st.cols}</b> columns, made up of {dtypeCounts.numeric} numeric, {dtypeCounts.categorical} categorical and {dtypeCounts.bool} boolean fields.</li>
-            <li><IconSparkle />{st.missing > 0 ? `${st.missing.toLocaleString()} missing values (${st.missingPct.toFixed(1)}%) were detected — run the Missing Values step in Cleaning to impute them.` : 'No missing values were detected in this dataset.'}</li>
-            <li><IconSparkle />{st.duplicates > 0 ? `${st.duplicates.toLocaleString()} duplicate rows were found and can be removed in Cleaning.` : 'No duplicate rows were found.'}</li>
-            <li><IconSparkle />Suggested target column: <b>{state.targetColumn || '—'}</b>{state.targetColumn && state.dtypes[state.targetColumn] ? ` (${state.dtypes[state.targetColumn].unique} unique values)` : ''}.</li>
+            {aiDone ? ai.data.points.map((line, i) => <li key={i}><IconSparkle /><span>{line}</span></li>) : (<>
+            <li><IconSparkle /><span>This dataset has <b>{st.rows.toLocaleString()}</b> rows across <b>{st.cols}</b> columns, made up of {dtypeCounts.numeric} numeric, {dtypeCounts.categorical} categorical and {dtypeCounts.bool} boolean fields.</span></li>
+            <li><IconSparkle /><span>{st.missing > 0 ? `${st.missing.toLocaleString()} missing values (${st.missingPct.toFixed(1)}%) were detected — run the Missing Values step in Cleaning to impute them.` : 'No missing values were detected in this dataset.'}</span></li>
+            <li><IconSparkle /><span>{st.duplicates > 0 ? `${st.duplicates.toLocaleString()} duplicate rows were found and can be removed in Cleaning.` : 'No duplicate rows were found.'}</span></li>
+            <li><IconSparkle /><span>Suggested target column: <b>{state.targetColumn || '—'}</b>{state.targetColumn && state.dtypes[state.targetColumn] ? ` (${state.dtypes[state.targetColumn].unique} unique values)` : ''}.</span></li>
+            </>)}
           </ul>
         </div>
       </div>
@@ -210,6 +332,9 @@ function OverviewTab() {
 
 function CleaningTab() {
   const { state, dispatch, hasData, toast, isSolo } = useApp();
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
   if (!hasData()) {
     return (
       <div className="card"><div className="empty-state">
@@ -230,6 +355,47 @@ function CleaningTab() {
   const detail = state.cleaningDetails[active];
   const status = state.cleaningStatus;
   const allDone = STEP_ORDER.every((k) => status[k] === 'done');
+
+  // Persists the cleaned dataset to MongoDB. Only possible once every
+  // cleaning step is done — the backend enforces this too.
+  const saveDataset = async () => {
+    setSaving(true);
+    try {
+      const { dataset } = await datasetsApi.create({
+        fileName: state.fileName,
+        columns: state.columns,
+        data: state.data,
+        dtypes: state.dtypes,
+        targetColumn: state.targetColumn,
+        before: state.before,
+        cleaningStatus: state.cleaningStatus,
+        cleaningDetails: state.cleaningDetails,
+        preScaleData: state.preScaleData,
+        preScaleColumns: state.preScaleColumns,
+      });
+      dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
+      toast('Dataset saved.');
+    } catch (err) {
+      toast(err.message || 'Could not save dataset.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitForCertification = async () => {
+    if (!state.savedDatasetId) { toast('Save the dataset first.'); return; }
+    setSubmitting(true);
+    try {
+      const { dataset } = await datasetsApi.submitCertification(state.savedDatasetId);
+      dispatch({ type: 'SUBMIT_CERTIFICATION' });
+      dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
+      toast('Submitted for certification.');
+    } catch (err) {
+      toast(err.message || 'Could not submit for certification.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="clean-wrap">
@@ -263,12 +429,18 @@ function CleaningTab() {
 
         {allDone && (
           <div style={{ marginTop: 20, paddingTop: 20, borderTop: '1px solid var(--border-soft)' }}>
-            {isSolo() ? (
-              <div className="pill pill-emerald"><IconCheck style={{ width: 11, height: 11 }} />Ready to train — solo accounts skip approval</div>
+            {!state.savedDatasetId ? (
+              <button className="btn btn-primary" style={{ width: '100%' }} disabled={saving} onClick={saveDataset}>
+                {saving ? 'Saving…' : 'Save Dataset'}
+              </button>
+            ) : isSolo() ? (
+              <div className="pill pill-emerald"><IconCheck style={{ width: 11, height: 11 }} />Saved — ready to train (solo accounts skip approval)</div>
             ) : (
               <>
                 {state.datasetCertification.status === 'draft' && (
-                  <button className="btn btn-primary" style={{ width: '100%' }} onClick={() => { dispatch({ type: 'SUBMIT_CERTIFICATION' }); toast('Submitted for certification.'); }}>Submit for Certification</button>
+                  <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting} onClick={submitForCertification}>
+                    {submitting ? 'Submitting…' : 'Submit for Certification'}
+                  </button>
                 )}
                 {state.datasetCertification.status === 'pending' && <div className="pill pill-amber">Awaiting admin certification</div>}
                 {state.datasetCertification.status === 'certified' && <div className="pill pill-emerald">Certified — ready for analysis requests</div>}

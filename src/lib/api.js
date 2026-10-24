@@ -67,8 +67,8 @@ export const datasetsApi = {
   // Only call this once cleaning is finished — the backend rejects the
   // save until cleaningStatus.ready === 'done'. Only the cleaned `data`
   // is sent; the raw upload never leaves the browser.
-  create: ({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails }) =>
-    request('/datasets', { method: 'POST', body: JSON.stringify({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails }) }),
+  create: ({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails, preScaleData, preScaleColumns }) =>
+    request('/datasets', { method: 'POST', body: JSON.stringify({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails, preScaleData, preScaleColumns }) }),
 
   list: () => request('/datasets', { method: 'GET' }),
 
@@ -79,6 +79,50 @@ export const datasetsApi = {
   submitCertification: (id) => request(`/datasets/${id}/certification`, { method: 'PUT' }),
 
   remove: (id) => request(`/datasets/${id}`, { method: 'DELETE' }),
+
+  // Admin certification queue
+  certificationQueue: () => request('/datasets/certification/queue', { method: 'GET' }),
+
+  certificationDecision: (id, { status, reason }) =>
+    request(`/datasets/${id}/certification/decision`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+};
+
+export const analysisRequestsApi = {
+  create: ({ datasetId, templateId, templateName }) =>
+    request('/analysis-requests', { method: 'POST', body: JSON.stringify({ datasetId, templateId, templateName }) }),
+
+  mine: () => request('/analysis-requests/mine', { method: 'GET' }),
+
+  // Admin queue
+  queue: () => request('/analysis-requests', { method: 'GET' }),
+
+  decision: (id, { status, reason }) =>
+    request(`/analysis-requests/${id}/decision`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+
+  setNotes: (id, { priority, reviewNotes }) =>
+    request(`/analysis-requests/${id}/notes`, { method: 'PUT', body: JSON.stringify({ priority, reviewNotes }) }),
+};
+
+export const reportsApi = {
+  // Saves (or overwrites) the dashboard for this dataset — one per dataset+owner.
+  save: ({ datasetId, layoutTemplate, targetColumn, kpis, charts, insights }) =>
+    request('/reports', { method: 'POST', body: JSON.stringify({ datasetId, layoutTemplate, targetColumn, kpis, charts, insights }) }),
+
+  list: () => request('/reports', { method: 'GET' }),
+
+  getByDataset: (datasetId) => request(`/reports/dataset/${datasetId}`, { method: 'GET' }),
+
+  setLayout: (id, layoutTemplate) => request(`/reports/${id}`, { method: 'PUT', body: JSON.stringify({ layoutTemplate }) }),
+
+  remove: (id) => request(`/reports/${id}`, { method: 'DELETE' }),
+};
+
+// Text generation via the backend's Gemini proxy. The browser only sends a
+// `kind` and aggregate `facts` (counts, rates, column names, metrics) — never
+// raw rows, and never the API key.
+export const aiApi = {
+  generate: ({ kind, facts }) =>
+    request('/ai/generate', { method: 'POST', body: JSON.stringify({ kind, facts }) }),
 };
 
 export const usersApi = {
@@ -88,4 +132,9 @@ export const usersApi = {
     request(`/users/${userId}`, { method: 'PUT', body: JSON.stringify({ role, teamId, roleTitle, accountType }) }),
 
   remove: (userId) => request(`/users/${userId}`, { method: 'DELETE' }),
+};
+
+export const paymentsApi = {
+  activate: ({ plan, billing }) =>
+    request('/payments/activate', { method: 'POST', body: JSON.stringify({ plan, billing }) }),
 };

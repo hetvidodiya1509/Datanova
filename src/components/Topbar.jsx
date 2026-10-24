@@ -1,7 +1,20 @@
 import { useApp } from '../state/store';
 import { IconSearch, IconBell } from './Icons';
 
-const PAGE_TITLES = { dashboard: 'Dashboard', datasets: 'Datasets', analyses: 'Analysis', reports: 'Reports', settings: 'Settings', templates: 'Templates', users: 'Users', teams: 'Teams', certification: 'Dataset Certification', requests: 'Analysis Requests' };
+const PAGE_TITLES = {
+  dashboard: 'Dashboard',
+  datasets: 'Datasets',
+  analyses: 'Analysis',
+  reports: 'Reports',
+  visuals: 'Visual Reports',
+  settings: 'Settings',
+  templates: 'Templates',
+  users: 'Users',
+  teams: 'Teams',
+  certification: 'Dataset Certification',
+  requests: 'Analysis Requests',
+  pricing: 'Plans & Subscription',
+};
 
 export default function Topbar({ page, goPage }) {
   const { state, dispatch, hasData, currentUser } = useApp();

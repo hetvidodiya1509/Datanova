@@ -37,6 +37,21 @@ export default function Settings() {
         <span className={'pill ' + (isSolo() ? 'pill-emerald' : 'pill-neutral')}>{isSolo() ? 'Solo' : 'Team'}</span>
       </div>
       <div className="settings-row">
+        <div>
+          <div className="settings-label">Subscription Plan</div>
+          <div className="settings-sub">
+            {state.plan === 'enterprise'
+              ? 'Enterprise tier — unlimited limits & team workflows'
+              : state.plan === 'pro'
+              ? 'Pro tier — 500k rows & all 10 ML models unlocked'
+              : 'Free tier — 10k rows & 5 standard ML models'}
+          </div>
+        </div>
+        <span className={'pill ' + (state.plan === 'enterprise' ? 'pill-emerald' : state.plan === 'pro' ? 'pill-gradient' : 'pill-neutral')} style={{ textTransform: 'uppercase' }}>
+          {state.plan || 'free'}
+        </span>
+      </div>
+      <div className="settings-row">
         <div><div className="settings-label">Language</div><div className="settings-sub">Interface display language</div></div>
         <div className="select-box" style={{ width: 'auto' }}>English (US)</div>
       </div>

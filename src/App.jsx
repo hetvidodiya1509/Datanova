@@ -7,17 +7,19 @@ import Dashboard from './components/pages/Dashboard';
 import Datasets from './components/pages/Datasets';
 import Analyses from './components/pages/Analyses';
 import Reports from './components/pages/Reports';
+import Visuals from './components/pages/Visuals';
 import Templates from './components/pages/Templates';
 import Users from './components/pages/Users';
 import Teams from './components/pages/Teams';
 import Certification from './components/pages/Certification';
 import Requests from './components/pages/Requests';
 import Settings from './components/pages/Settings';
+import Pricing from './components/pages/Pricing';
 import Login from './components/Login';
 
 const NAV_DEFS = {
-  user: ['dashboard', 'datasets', 'templates', 'analyses', 'reports', 'settings'],
-  admin: ['dashboard', 'users', 'teams', 'templates', 'certification', 'requests', 'reports', 'settings'],
+  user: ['dashboard', 'datasets', 'templates', 'analyses', 'reports', 'visuals', 'settings'],
+  admin: ['dashboard', 'users', 'teams', 'templates', 'certification', 'requests', 'reports', 'visuals', 'settings'],
 };
 const PAGE_DEFAULT_SUB = { datasets: 'upload', analyses: 'models' };
 
@@ -26,7 +28,7 @@ function Shell() {
   const [page, setPage] = useState('dashboard');
   const [subs, setSubs] = useState({ datasets: 'upload', analyses: 'models' });
 
-  const validPages = NAV_DEFS[state.role];
+  const validPages = [...(NAV_DEFS[state.role] || NAV_DEFS.user), 'pricing'];
   const activePage = validPages.includes(page) ? page : 'dashboard';
 
   const goPage = (p, sub) => {
@@ -47,12 +49,14 @@ function Shell() {
       case 'datasets': return <Datasets sub={subs.datasets} goSub={(s) => goSub('datasets', s)} />;
       case 'analyses': return <Analyses sub={subs.analyses} goSub={(s) => goSub('analyses', s)} />;
       case 'reports': return <Reports />;
+      case 'visuals': return <Visuals />;
       case 'templates': return <Templates />;
       case 'users': return <Users />;
       case 'teams': return <Teams />;
       case 'certification': return <Certification />;
       case 'requests': return <Requests />;
       case 'settings': return <Settings />;
+      case 'pricing': return <Pricing />;
       default: return null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
