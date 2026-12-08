@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './state/store';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import Toasts from './components/Toasts';
+import AmbientBackdrop from './components/AmbientBackdrop';
 import Dashboard from './components/pages/Dashboard';
 import Datasets from './components/pages/Datasets';
 import Analyses from './components/pages/Analyses';
@@ -55,7 +56,7 @@ function Shell() {
       case 'teams': return <Teams />;
       case 'certification': return <Certification />;
       case 'requests': return <Requests />;
-      case 'settings': return <Settings />;
+      case 'settings': return <Settings goPage={goPage} />;
       case 'pricing': return <Pricing />;
       default: return null;
     }
@@ -64,6 +65,7 @@ function Shell() {
 
   return (
     <div className="app-shell">
+      <AmbientBackdrop variant="app" />
       <Sidebar page={activePage} goPage={goPage} />
       <div className="main">
         <Topbar page={activePage} goPage={goPage} />

@@ -1,6 +1,18 @@
 import { createContext, useContext, useReducer, useCallback, useMemo, useEffect, useState } from 'react';
 import { STEP_ORDER, recomputeDtypes, currentStats, guessTargetColumn, runCleanStep as runCleanStepUtil } from '../lib/dataUtils';
-import { authApi, getToken, setToken, clearToken } from '../lib/api';
+import { authApi, getToken, clearToken } from '../lib/api';
+
+function makeNotif({ title, message, tone = 'info', targetPage = null, read = false }) {
+  return {
+    id: Math.random().toString(36).slice(2, 10),
+    title,
+    message,
+    tone,
+    targetPage,
+    read,
+    ts: Date.now(),
+  };
+}
 
 const initialCleaningStatus = { inspect: 'pending', missing: 'pending', duplicates: 'pending', encoding: 'pending', scaling: 'pending', outliers: 'pending', ready: 'pending' };
 
@@ -82,6 +94,8 @@ const initialState = {
     { text: 'Team "HR Team" created', ts: Date.now() - 1000 * 60 * 60 * 48 },
   ],
 
+  notifications: [],
+  preferences: { autoExport: false, includeMeta: true },
   toasts: [],
 };
 
@@ -90,34 +104,71 @@ function reducer(state, action) {
     case 'SET_ROLE':
       return { ...state, role: action.role };
 
-    case 'LOGIN':
+    case 'LOGIN': {
       // action.user now comes from MongoDB via the backend (see Login.jsx),
       // and carries a real id/role/accountType instead of being invented client-side.
+      const loginRole = action.role || state.role;
+      const loginAccountType = action.accountType || state.accountType;
+      const welcomeNotif = loginRole === 'admin'
+        ? makeNotif({
+            title: 'Admin Control Center Ready',
+            message: 'Review pending dataset certifications and team analysis requests.',
+            tone: 'info',
+            targetPage: 'certification',
+          })
+        : loginAccountType === 'solo'
+          ? makeNotif({
+              title: 'Solo Workspace Active',
+              message: 'Datasets auto-certify after cleaning — upload a CSV to start modeling immediately.',
+              tone: 'ok',
+              targetPage: 'datasets',
+            })
+          : makeNotif({
+              title: 'Team Workspace Active',
+              message: 'Clean your datasets and submit them for admin certification before modeling.',
+              tone: 'info',
+              targetPage: 'datasets',
+            });
       return {
-        ...state, authed: true, role: action.role || state.role, authUser: action.user,
-        accountType: action.accountType || state.accountType,
+        ...state, authed: true, role: loginRole, authUser: action.user,
+        accountType: loginAccountType,
         plan: action.user?.plan || 'free',
         planExpiresAt: action.user?.planExpiresAt || null,
+        notifications: [welcomeNotif],
         activityLog: [{ text: `Signed in as ${action.user.name}`, tone: 'ok', ts: Date.now() }, ...state.activityLog].slice(0, 12),
       };
+    }
 
-    case 'SET_PLAN':
+    case 'SET_PLAN': {
+      const planUpper = action.plan.toUpperCase();
       return {
         ...state,
         plan: action.plan,
         planExpiresAt: action.planExpiresAt || null,
         authUser: state.authUser ? { ...state.authUser, plan: action.plan, planExpiresAt: action.planExpiresAt } : null,
-        activityLog: [{ text: `Subscription upgraded to ${action.plan.toUpperCase()} plan`, tone: 'ok', ts: Date.now() }, ...state.activityLog].slice(0, 12),
+        notifications: [
+          makeNotif({
+            title: `${planUpper} Plan Activated`,
+            message: `Your subscription is now on the ${planUpper} tier.`,
+            tone: 'ok',
+            targetPage: 'pricing',
+          }),
+          ...state.notifications,
+        ].slice(0, 15),
+        activityLog: [{ text: `Subscription upgraded to ${planUpper} plan`, tone: 'ok', ts: Date.now() }, ...state.activityLog].slice(0, 12),
       };
+    }
 
     case 'LOGOUT':
       clearToken();
-      return { ...state, authed: false, authUser: null, plan: 'free', planExpiresAt: null };
+      return { ...state, authed: false, authUser: null, plan: 'free', planExpiresAt: null, notifications: [], toasts: [] };
 
     case 'SET_THEME':
       return { ...state, theme: action.theme };
     case 'SET_ACCENT':
       return { ...state, accent: action.accent };
+    case 'SET_PREFERENCE':
+      return { ...state, preferences: { ...state.preferences, [action.key]: action.value } };
 
     case 'LOAD_CSV': {
       const { fileName, rows, columns } = action.payload;
@@ -205,6 +256,19 @@ function reducer(state, action) {
         cleaningStatus: { ...state.cleaningStatus, [key]: 'done' },
         activeCleanStep: STEP_ORDER[nextIdx] || key,
         datasetCertification,
+        notifications: key === 'ready'
+          ? [
+              makeNotif({
+                title: isSolo ? 'Dataset Ready & Auto-Certified' : 'Dataset Cleaning Complete',
+                message: isSolo
+                  ? `"${state.fileName}" is cleaned and ready for model training.`
+                  : `"${state.fileName}" is cleaned and ready to submit for certification.`,
+                tone: 'ok',
+                targetPage: 'analyses',
+              }),
+              ...state.notifications,
+            ].slice(0, 15)
+          : state.notifications,
         activityLog: [
           ...(key === 'ready' && isSolo ? [{ text: 'Solo account — dataset auto-certified, no approval needed', tone: 'ok', ts: Date.now() }] : []),
           { text: result.logMessage, tone: 'ok', ts: Date.now() },
@@ -240,13 +304,36 @@ function reducer(state, action) {
         featureCols: action.payload.featureCols,
         classes: action.payload.classes,
         trainedOnRows: action.payload.trainedOnRows,
+        notifications: action.payload.bestModel
+          ? [
+              makeNotif({
+                title: 'Model Training Complete',
+                message: `Best model: ${action.payload.bestModel.name} (${(action.payload.bestModel.metrics.accuracy * 100).toFixed(1)}% accuracy).`,
+                tone: 'ok',
+                targetPage: 'analyses',
+              }),
+              ...state.notifications,
+            ].slice(0, 15)
+          : state.notifications,
       };
 
     case 'SELECT_TEMPLATE':
       return { ...state, selectedTemplateId: action.id };
 
     case 'SUBMIT_CERTIFICATION':
-      return { ...state, datasetCertification: { status: 'pending', rejectionReason: null, submittedAt: Date.now() } };
+      return {
+        ...state,
+        datasetCertification: { status: 'pending', rejectionReason: null, submittedAt: Date.now() },
+        notifications: [
+          makeNotif({
+            title: 'Certification Submitted',
+            message: `"${state.fileName}" was sent for admin certification.`,
+            tone: 'info',
+            targetPage: 'datasets',
+          }),
+          ...state.notifications,
+        ].slice(0, 15),
+      };
 
     case 'CERT_QUEUE_DECISION': {
       const { id, status, reason } = action;
@@ -288,8 +375,16 @@ function reducer(state, action) {
       return { ...state, analysisRequestQueue, analysisRequest };
     }
 
+    case 'MARK_NOTIFICATIONS_READ':
+      return {
+        ...state,
+        notifications: state.notifications.map((n) => (!action.id || n.id === action.id ? { ...n, read: true } : n)),
+      };
+    case 'CLEAR_NOTIFICATIONS':
+      return { ...state, notifications: [] };
+
     case 'ADD_TOAST':
-      return { ...state, toasts: [...state.toasts, { id: action.id, msg: action.msg }] };
+      return { ...state, toasts: [...state.toasts, { id: action.id, msg: action.msg, createdAt: Date.now() }] };
     case 'REMOVE_TOAST':
       return { ...state, toasts: state.toasts.filter((t) => t.id !== action.id) };
 
@@ -338,7 +433,7 @@ export function AppProvider({ children }) {
       const team = state.teams.find((t) => t.id === teamId);
       return team ? team.memberIds.map((id) => state.users.find((u) => u.id === id)).filter(Boolean) : [];
     },
-    currentUser: () => state.users.find((u) => u.id === state.currentUserId),
+    currentUser: () => state.authUser || state.users.find((u) => u.id === state.currentUserId),
     currentTeam: () => {
       const u = state.users.find((u2) => u2.id === state.currentUserId);
       return u ? state.teams.find((t) => t.id === u.teamId) : null;

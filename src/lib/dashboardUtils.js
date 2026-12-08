@@ -65,6 +65,27 @@ function binColumn(data, col, binCount = 6) {
   return bins.filter((b) => b.rows.length > 0);
 }
 
+function summarizeNumeric(data, col) {
+  const vals = data.map((r) => r[col]).filter((v) => typeof v === 'number' && !Number.isNaN(v)).sort((a, b) => a - b);
+  if (vals.length === 0) return null;
+  const min = vals[0];
+  const max = vals[vals.length - 1];
+  const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
+  const mid = Math.floor(vals.length / 2);
+  const median = vals.length % 2 === 0 ? (vals[mid - 1] + vals[mid]) / 2 : vals[mid];
+  const variance = vals.reduce((s, v) => s + (v - mean) ** 2, 0) / vals.length;
+  const std = Math.sqrt(variance);
+  const dec = decimalsForRange(max - min);
+  return {
+    col,
+    min: min.toFixed(dec),
+    mean: mean.toFixed(Math.max(1, dec)),
+    median: median.toFixed(Math.max(1, dec)),
+    max: max.toFixed(dec),
+    std: std.toFixed(Math.max(1, dec)),
+  };
+}
+
 export function computeDashboard(data, columns, dtypes, targetColumn) {
   if (!data || data.length === 0 || !targetColumn) {
     return { ok: false, reason: 'No data or target column selected.' };
@@ -81,14 +102,12 @@ export function computeDashboard(data, columns, dtypes, targetColumn) {
 
   const total = data.length;
   const positiveCount = data.filter(isPositive).length;
+  const negativeCount = total - positiveCount;
   const overallRate = total > 0 ? positiveCount / total : 0;
 
   const allNumericCols = columns.filter((c) => c !== targetColumn && isNumericColumn(c, data, dtypes));
 
-  // For every numeric column, bin it and score how much the outcome rate
-  // actually swings across those bins. Columns with near-zero variation
-  // (constant, or barely-there spread) get dropped instead of producing a
-  // chart that compares a bin to itself.
+  // Score every numeric column by how strongly the outcome rate swings across bins.
   const candidates = allNumericCols
     .map((col) => {
       const bins = binColumn(data, col, 6);
@@ -98,15 +117,16 @@ export function computeDashboard(data, columns, dtypes, targetColumn) {
       return { col, bins, rates, spread };
     })
     .filter(Boolean)
-    .sort((a, b) => b.spread - a.spread); // most informative first
+    .sort((a, b) => b.spread - a.spread);
 
-  const top = candidates.slice(0, 2);
+  const top = candidates.slice(0, 3);
 
   // KPI cards
   const kpis = [
     { label: 'Total Rows', value: total.toLocaleString() },
     { label: `${String(positiveClass)} Rate`, value: `${(overallRate * 100).toFixed(1)}%` },
-    ...allNumericCols.slice(0, 3).map((col) => {
+    { label: 'Features Analyzed', value: String(allNumericCols.length) },
+    ...allNumericCols.slice(0, 2).map((col) => {
       const vals = data.map((r) => r[col]).filter((v) => typeof v === 'number');
       const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
       return { label: `Avg ${col}`, value: avg.toFixed(2) };
@@ -115,44 +135,76 @@ export function computeDashboard(data, columns, dtypes, targetColumn) {
 
   const charts = [];
 
-  // 1. Outcome distribution
+  // 1. Outcome Share Donut
   const majorityClass = classes.reduce((a, b) =>
     data.filter((r) => r[targetColumn] === a).length >= data.filter((r) => r[targetColumn] === b).length ? a : b
   );
   const imbalanceRatio = total > 0 ? (data.filter((r) => r[targetColumn] === majorityClass).length / total) : 0;
-  charts.push({
-    type: 'bar',
-    title: 'Outcome Distribution',
-    data: classes.map((c) => ({ name: String(c), count: data.filter((r) => r[targetColumn] === c).length })),
-    xKey: 'name',
-    yKeys: ['count'],
-    explanation: `This chart shows how many rows fall into each outcome category. "${String(majorityClass)}" makes up ${(imbalanceRatio * 100).toFixed(1)}% of the dataset. This matters because a heavily skewed split can bias a model toward always predicting the majority class — worth keeping in mind when judging accuracy, since a model could score well just by guessing "${String(majorityClass)}" every time.`,
+  const classSeries = classes.map((c) => {
+    const count = data.filter((r) => r[targetColumn] === c).length;
+    return { name: String(c), count, pct: Number(((count / Math.max(1, total)) * 100).toFixed(1)) };
   });
 
-  // 2. Rate-by-bin line chart for each of the top (most informative) columns
-  top.forEach(({ col, bins, rates }) => {
-    const best = bins.reduce((a, b, i) => (rates[i] > rates[bins.indexOf(a)] ? b : a), bins[0]);
-    const bestIdx = bins.indexOf(best);
+  charts.push({
+    type: 'donut',
+    category: 'distributions',
+    title: 'Outcome Share Breakdown',
+    data: classSeries,
+    xKey: 'name',
+    yKeys: ['count'],
+    explanation: `"${String(positiveClass)}" accounts for ${(overallRate * 100).toFixed(1)}% (${positiveCount.toLocaleString()} rows) vs "${String(negativeClass)}" at ${((1 - overallRate) * 100).toFixed(1)}% (${negativeCount.toLocaleString()} rows).`,
+  });
+
+  // 2. Outcome Distribution Bar
+  charts.push({
+    type: 'bar',
+    category: 'distributions',
+    title: 'Outcome Distribution',
+    data: classSeries,
+    xKey: 'name',
+    yKeys: ['count'],
+    explanation: `Shows row counts per outcome category. "${String(majorityClass)}" represents ${(imbalanceRatio * 100).toFixed(1)}% of records — a useful check for class balance before evaluating model accuracy.`,
+  });
+
+  // 3. Feature Signal Strength (spread across bins)
+  if (candidates.length > 0) {
+    charts.push({
+      type: 'hbar',
+      category: 'drivers',
+      title: 'Feature Signal Strength',
+      data: candidates.slice(0, 7).map((c) => ({
+        feature: c.col,
+        spread: Number((c.spread * 100).toFixed(1)),
+      })),
+      xKey: 'feature',
+      yKeys: ['spread'],
+      explanation: `Measures how sharply the ${String(positiveClass).toLowerCase()} rate shifts from a feature's lowest bin to its highest bin. Wider spread indicates stronger predictive separation.`,
+    });
+  }
+
+  // 4. Primary Driver Area Trend + Secondary Line Trends
+  top.forEach(({ col, bins, rates }, idx) => {
+    const bestIdx = rates.indexOf(Math.max(...rates));
     const worstIdx = rates.indexOf(Math.min(...rates));
     charts.push({
-      type: 'line',
+      type: idx === 0 ? 'area' : 'line',
+      category: 'drivers',
       title: `${String(positiveClass)} Rate by ${col}`,
       data: bins.map((b, i) => ({ bin: b.label, rate: Number((rates[i] * 100).toFixed(1)) })),
       xKey: 'bin',
       yKeys: ['rate'],
-      explanation: `This chart tracks how the ${String(positiveClass).toLowerCase()} rate changes across different ${col} ranges — rows in the ${bins[bestIdx].label} range reach a ${(rates[bestIdx] * 100).toFixed(1)}% rate, compared to ${(rates[worstIdx] * 100).toFixed(1)}% in the ${bins[worstIdx].label} range. It matters because it reveals whether higher or lower ${col} is associated with a better outcome, which can point to a practical threshold worth acting on.`,
+      explanation: `Rows in the ${bins[bestIdx].label} range reach a ${(rates[bestIdx] * 100).toFixed(1)}% ${String(positiveClass).toLowerCase()} rate, compared to ${(rates[worstIdx] * 100).toFixed(1)}% in ${bins[worstIdx].label}.`,
     });
   });
 
-  // 3 & 4. Outcome mix (stacked) + summary table, reusing the SAME bins
-  // already computed for the top column's line chart above — so the two
-  // charts about that column actually agree with each other.
+  // 5. Outcome Mix Stacked Bar for primary column
   if (top.length > 0) {
     const { col: primaryCol, bins } = top[0];
     const richestBin = bins.reduce((a, b) => (b.rows.length > a.rows.length ? b : a), bins[0]);
 
     charts.push({
       type: 'stackedBar',
+      category: 'distributions',
       title: `Outcome Mix by ${primaryCol} Range`,
       data: bins.map((b) => ({
         range: b.label,
@@ -161,18 +213,33 @@ export function computeDashboard(data, columns, dtypes, targetColumn) {
       })),
       xKey: 'range',
       yKeys: [String(positiveClass), String(negativeClass)],
-      explanation: `This chart breaks down the raw counts of ${String(positiveClass).toLowerCase()} and ${String(negativeClass).toLowerCase()} outcomes within each ${primaryCol} range, rather than just a percentage. It matters because a range can show a high rate but have very few rows in it — for example, the ${richestBin.label} range has the most rows (${richestBin.rows.length}), making its rate the most statistically reliable of the group.`,
+      explanation: `Raw counts of "${String(positiveClass)}" vs "${String(negativeClass)}" per ${primaryCol} range. The ${richestBin.label} range holds the most samples (${richestBin.rows.length} rows).`,
     });
 
+    // 6. Primary Feature Summary Table
     charts.push({
       type: 'table',
-      title: `${primaryCol} Summary`,
+      category: 'tables',
+      title: `${primaryCol} Breakdown Table`,
       columns: [primaryCol + ' Range', 'Total', String(positiveClass), String(negativeClass), 'Rate'],
       rows: bins.map((b) => {
         const pos = b.rows.filter(isPositive).length;
         return [b.label, b.rows.length, pos, b.rows.length - pos, `${((pos / b.rows.length) * 100).toFixed(1)}%`];
       }),
-      explanation: `This table lists the exact row counts and rates behind the two charts above, for ${primaryCol}. It's useful as a precise reference when documenting findings or setting specific thresholds, rather than reading approximate values off a chart.`,
+      explanation: `Exact row counts and conversion rates across each ${primaryCol} bracket.`,
+    });
+  }
+
+  // 7. Numeric Feature Profile Table
+  const numericProfiles = allNumericCols.slice(0, 8).map((c) => summarizeNumeric(data, c)).filter(Boolean);
+  if (numericProfiles.length > 0) {
+    charts.push({
+      type: 'table',
+      category: 'tables',
+      title: 'Numeric Feature Profile',
+      columns: ['Column', 'Min', 'Mean', 'Median', 'Max', 'Std Dev'],
+      rows: numericProfiles.map((p) => [p.col, p.min, p.mean, p.median, p.max, p.std]),
+      explanation: 'Distribution summary (center, spread, and extremes) across numeric columns before scaling.',
     });
   }
 
@@ -190,9 +257,25 @@ export function computeDashboard(data, columns, dtypes, targetColumn) {
     const { col } = top[1];
     const vals = data.map((r) => r[col]).filter((v) => typeof v === 'number');
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-    insights.push(`${col} also shows a meaningful relationship with the outcome (average value ${avg.toFixed(2)}) — see the chart below for the full breakdown.`);
+    insights.push(`${col} also shows a meaningful relationship with the outcome (average value ${avg.toFixed(2)}) — see the trend chart below for the full breakdown.`);
   }
   insights.push(`${String(negativeClass)} outcomes made up ${(((total - positiveCount) / total) * 100).toFixed(1)}% of rows — worth a closer look if this is higher than expected for your use case.`);
 
-  return { ok: true, targetColumn, positiveClass, negativeClass, kpis, charts, insights };
+  return {
+    ok: true,
+    targetColumn,
+    positiveClass,
+    negativeClass,
+    kpis,
+    charts,
+    insights,
+    meta: {
+      total,
+      positiveCount,
+      negativeCount,
+      overallRate,
+      numericColsCount: allNumericCols.length,
+      totalCols: columns.length,
+    },
+  };
 }

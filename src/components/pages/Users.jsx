@@ -56,7 +56,14 @@ export default function Users() {
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
-                <td style={{ fontWeight: 700 }}>{u.name}</td>
+                <td>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span className="avatar" style={{ width: 28, height: 28, fontSize: 11 }}>
+                      {u.name.split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase()}
+                    </span>
+                    <span style={{ fontWeight: 700 }}>{u.name}</span>
+                  </div>
+                </td>
                 <td>{u.email}</td>
                 <td>{u.teamName || '—'}</td>
                 <td><span className="pill pill-neutral">{u.roleTitle}</span></td>

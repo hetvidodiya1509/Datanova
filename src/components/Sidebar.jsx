@@ -1,5 +1,5 @@
 import { useApp } from '../state/store';
-import { NAV_ICONS, IconSparkle } from './Icons';
+import { NAV_ICONS, IconCrown, IconZap, IconLogOut, IconChevron } from './Icons';
 
 const NAV_DEFS = {
   user: [
@@ -15,17 +15,47 @@ const NAV_DEFS = {
   ],
 };
 
+const PLAN_COPY = {
+  free: {
+    badge: 'Free Plan',
+    title: "Let's upgrade!",
+    desc: 'Unlock all 10 ML models & 500k rows.',
+  },
+  pro: {
+    badge: 'Pro Plan',
+    title: 'Pro Plan Active',
+    desc: '10 ML models · 500k row capacity.',
+  },
+  enterprise: {
+    badge: 'Enterprise',
+    title: 'Enterprise Active',
+    desc: 'Unlimited scale & team governance.',
+  },
+};
+
+function getInitials(name) {
+  if (!name) return 'DN';
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export default function Sidebar({ page, goPage }) {
   const { state, dispatch, currentUser } = useApp();
-  // state.role now comes from the real logged-in MongoDB user (set on LOGIN),
-  // so nav items are always correct for whoever is actually signed in —
-  // no more manually toggling between User/Admin views.
   const list = NAV_DEFS[state.role] || NAV_DEFS.user;
   const u = currentUser();
 
-  const profileName = state.authUser?.name || (state.role === 'admin' ? 'Hetvi Thakkar' : (u ? u.name : 'Hetvi Thakkar'));
-  const profileRole = state.role === 'admin' ? 'Organization Admin' : (u ? u.roleTitle : 'Analyst');
-  const initials = profileName.split(' ').map((s) => s[0]).slice(0, 2).join('');
+  const profileName = state.authUser?.name || u?.name || 'User';
+  const profileRole = state.role === 'admin'
+    ? 'Organization Admin'
+    : (state.accountType === 'solo' ? 'Analyst · Solo' : (u?.roleTitle ? `${u.roleTitle} · Team` : 'Analyst'));
+  const initials = getInitials(profileName);
+
+  const plan = state.role === 'admin' ? (state.plan || 'enterprise') : (state.plan || 'free');
+  const planInfo = PLAN_COPY[plan] || PLAN_COPY.free;
+  const workspaceLabel = state.role === 'admin'
+    ? 'Admin Console'
+    : (state.accountType === 'solo' ? 'Solo Workspace' : 'Team Workspace');
 
   return (
     <aside className="sidebar">
@@ -33,26 +63,20 @@ export default function Sidebar({ page, goPage }) {
         <div className="brand-mark">
           <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></svg>
         </div>
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="brand-name">Datanova</div>
-          <div className="brand-sub">Data Engine</div>
+          <div className="brand-sub">{workspaceLabel}</div>
         </div>
       </div>
 
-      <div className="role-pills" style={{ pointerEvents: 'none' }}>
-        <span className={'role-pill' + (state.role === 'user' ? ' active' : '')}>User</span>
-        <span className={'role-pill' + (state.role === 'admin' ? ' active' : '')}>Admin</span>
-      </div>
-
+      <div className="nav-section-label">Navigation</div>
       <nav className="nav-group">
         {list.map((item) => {
-          // Fallback to the Reports icon if this nav key has no dedicated
-          // icon yet (avoids a crash on newly added pages like 'visuals').
           const Icon = NAV_ICONS[item.page] || NAV_ICONS.reports;
           return (
             <button key={item.page} className={'nav-item' + (page === item.page ? ' active' : '')} onClick={() => goPage(item.page)}>
               <Icon />
-              {item.label}
+              <span>{item.label}</span>
             </button>
           );
         })}
@@ -60,27 +84,44 @@ export default function Sidebar({ page, goPage }) {
 
       <div className="sidebar-spacer" />
 
-      <div
-        className="sidebar-cta"
+      <button
+        type="button"
+        className={'sidebar-cta' + (page === 'pricing' ? ' active' : '')}
         onClick={() => goPage('pricing')}
-        style={{
-          cursor: 'pointer',
-          outline: page === 'pricing' ? '2px solid var(--teal)' : 'none',
-          outlineOffset: 2,
-        }}
+        title="View subscription plans"
       >
-        <h4>Let's upgrade!</h4>
-        <p style={{ marginBottom: 0 }}>View subscription plans.</p>
-      </div>
+        <div className="sidebar-cta-top">
+          <span className="sidebar-plan-badge">
+            {plan === 'free' ? <IconZap /> : <IconCrown />}
+            {planInfo.badge}
+          </span>
+        </div>
+        <h4>{planInfo.title}</h4>
+        <p>{planInfo.desc}</p>
+      </button>
 
       <div className="profile-block">
-        <div className="avatar">{initials}</div>
-        <div className="profile-info">
-          <div className="profile-name">{profileName}</div>
-          <div className="profile-role">{profileRole}</div>
-        </div>
-        <button className="logout-btn" title="Log out" onClick={() => dispatch({ type: 'LOGOUT' })}>
-          <svg viewBox="0 0 24 24" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></svg>
+        <button
+          type="button"
+          className={'profile-trigger' + (page === 'settings' ? ' active' : '')}
+          onClick={() => goPage('settings')}
+          title="Open Account & Settings"
+        >
+          <div className="avatar">{initials}</div>
+          <div className="profile-info">
+            <div className="profile-name">{profileName}</div>
+            <div className="profile-role">{profileRole}</div>
+          </div>
+          <IconChevron className="profile-chevron" />
+        </button>
+        <button
+          type="button"
+          className="logout-btn"
+          title="Log out"
+          aria-label="Log out"
+          onClick={() => dispatch({ type: 'LOGOUT' })}
+        >
+          <IconLogOut />
         </button>
       </div>
     </aside>
