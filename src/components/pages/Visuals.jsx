@@ -6,9 +6,10 @@ import {
 import { useApp } from '../../state/store';
 import { reportsApi } from '../../lib/api';
 import { computeDashboard } from '../../lib/dashboardUtils';
+import { exportVisualReportPdf } from '../../lib/visualPdf';
 import {
   IconEmptyBox, IconSparkle, IconDatabase, IconTarget,
-  IconAnalyses, IconCheck, IconReports,
+  IconAnalyses, IconCheck, IconReports, IconDownload,
 } from '../Icons';
 
 const COLORS = ['#0F9C8F', '#22D3EE', '#F0A34E', '#C13B4E'];
@@ -48,6 +49,7 @@ export default function Visuals() {
   const [preferFresh, setPreferFresh] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [layout, setLayout] = useState('classic');
   const [filter, setFilter] = useState('all');
 
@@ -111,6 +113,24 @@ export default function Visuals() {
     }
   };
 
+  const handleExportPdf = async () => {
+    if (!view) return;
+    setExportingPdf(true);
+    try {
+      await exportVisualReportPdf({
+        fileName: state.fileName,
+        targetColumn: view.targetColumn || state.targetColumn,
+        meta: fresh.ok ? fresh.meta : null,
+        view,
+      });
+      toast('Visual PDF report downloaded.');
+    } catch (err) {
+      toast(err?.message || 'Could not generate visual PDF.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   if (!hasData()) {
     return <div className="card"><div className="empty-state"><IconEmptyBox /><h3>No dataset loaded</h3><p>Upload and clean a CSV first, then come back here for an interactive visual dashboard.</p></div></div>;
   }
@@ -127,7 +147,8 @@ export default function Visuals() {
   const isCompact = layout === 'compact';
   const isWide = layout === 'wide';
 
-  const visibleCharts = (view.charts || []).filter((c) => {
+  const allCharts = (view.charts || []).map((chart, origIdx) => ({ chart, origIdx }));
+  const visibleCharts = allCharts.filter(({ chart: c }) => {
     if (filter === 'all') return true;
     const cat = c.category || (c.type === 'table' ? 'tables' : (c.type === 'line' || c.type === 'area' || c.type === 'hbar' ? 'drivers' : 'distributions'));
     return cat === filter;
@@ -172,8 +193,9 @@ export default function Visuals() {
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setPreferFresh(true); toast('Visuals refreshed from dataset.'); }}>
             Refresh
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
-            Print
+          <button type="button" className="btn btn-secondary btn-sm" disabled={exportingPdf} onClick={handleExportPdf}>
+            <IconDownload />
+            {exportingPdf ? 'Building PDF…' : 'Export PDF'}
           </button>
           <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={saveDashboard}>
             {saving ? 'Saving…' : (saved ? 'Regenerate & Save' : 'Save Dashboard')}
@@ -254,8 +276,12 @@ export default function Visuals() {
               : 'repeat(auto-fit, minmax(380px, 1fr))',
         }}
       >
-        {visibleCharts.map((chart, i) => (
-          <ChartPanel key={chart.title + '-' + i} chart={chart} compact={isCompact} />
+        {visibleCharts.map(({ chart, origIdx }) => (
+          <ChartPanel
+            key={chart.title + '-' + origIdx}
+            chart={chart}
+            compact={isCompact}
+          />
         ))}
       </div>
     </div>

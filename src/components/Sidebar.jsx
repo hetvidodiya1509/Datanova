@@ -1,5 +1,5 @@
 import { useApp } from '../state/store';
-import { NAV_ICONS, IconCrown, IconZap, IconLogOut, IconChevron } from './Icons';
+import { NAV_ICONS, IconCrown, IconZap, IconLogOut, IconChevron, IconPanelLeft } from './Icons';
 
 const NAV_DEFS = {
   user: [
@@ -40,7 +40,7 @@ function getInitials(name) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export default function Sidebar({ page, goPage }) {
+export default function Sidebar({ page, goPage, collapsed, onHide }) {
   const { state, dispatch, currentUser } = useApp();
   const list = NAV_DEFS[state.role] || NAV_DEFS.user;
   const u = currentUser();
@@ -58,7 +58,7 @@ export default function Sidebar({ page, goPage }) {
     : (state.accountType === 'solo' ? 'Solo Workspace' : 'Team Workspace');
 
   return (
-    <aside className="sidebar">
+    <aside className={'sidebar' + (collapsed ? ' collapsed' : '')} aria-hidden={collapsed}>
       <div className="brand">
         <div className="brand-mark">
           <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></svg>
@@ -67,6 +67,17 @@ export default function Sidebar({ page, goPage }) {
           <div className="brand-name">Datanova</div>
           <div className="brand-sub">{workspaceLabel}</div>
         </div>
+        {onHide && (
+          <button
+            type="button"
+            className="sidebar-hide-btn"
+            title="Hide sidebar"
+            aria-label="Hide sidebar"
+            onClick={onHide}
+          >
+            <IconPanelLeft />
+          </button>
+        )}
       </div>
 
       <div className="nav-section-label">Navigation</div>

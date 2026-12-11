@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useApp } from '../state/store';
 import { timeAgo } from '../lib/dataUtils';
-import { IconSearch, IconBell, IconSun, IconMoon, IconCrown, IconZap, IconCheck, IconTrash, IconArrowRight } from './Icons';
+import { IconSearch, IconBell, IconSun, IconMoon, IconCrown, IconZap, IconCheck, IconTrash, IconArrowRight, IconPanelLeft } from './Icons';
 
 const PAGE_TITLES = {
   dashboard: 'Dashboard',
@@ -25,7 +25,7 @@ function getInitials(name) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export default function Topbar({ page, goPage }) {
+export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSidebar }) {
   const { state, dispatch, hasData, currentUser } = useApp();
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef(null);
@@ -72,6 +72,17 @@ export default function Topbar({ page, goPage }) {
 
   return (
     <header className="topbar">
+      {!sidebarOpen && onToggleSidebar && (
+        <button
+          type="button"
+          className="icon-btn sidebar-show-btn"
+          title="Show sidebar"
+          aria-label="Show sidebar"
+          onClick={onToggleSidebar}
+        >
+          <IconPanelLeft />
+        </button>
+      )}
       <div className="page-title">
         {PAGE_TITLES[page] || page}
         <span className="engine-pill"><span className="dot" />Live engine</span>

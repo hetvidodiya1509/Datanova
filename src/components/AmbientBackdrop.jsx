@@ -1,13 +1,18 @@
 import { useEffect, useRef } from 'react';
 import { useApp } from '../state/store';
 
-function hexToRgb(hex) {
-  const clean = (hex || '#0F9C8F').replace('#', '');
-  const full = clean.length === 3
-    ? clean.split('').map((c) => c + c).join('')
-    : clean.padEnd(6, '0').slice(0, 6);
-  const n = parseInt(full, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+// Strictly teal and cyan palette (no blue or purple)
+const TEAL_DARK = [15, 156, 143];
+const CYAN_DARK = [34, 211, 238];
+const HIGHLIGHT_DARK = [215, 252, 250];
+
+// Deeper, richer teal & cyan tones for Light Mode so nodes and lines read clearly
+const TEAL_LIGHT = [11, 118, 108];
+const CYAN_LIGHT = [8, 154, 172];
+const HIGHLIGHT_LIGHT = [165, 243, 252];
+
+function rgba(rgb, a) {
+  return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a.toFixed(3)})`;
 }
 
 export default function AmbientBackdrop({ variant = 'app' }) {
@@ -22,10 +27,9 @@ export default function AmbientBackdrop({ variant = 'app' }) {
 
     const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const isDark = state.theme === 'dark';
-
-    const style = getComputedStyle(document.documentElement);
-    const tealRgb = hexToRgb(style.getPropertyValue('--teal').trim() || '#0F9C8F');
-    const cyanRgb = hexToRgb(style.getPropertyValue('--cyan').trim() || '#22D3EE');
+    const TEAL = isDark ? TEAL_DARK : TEAL_LIGHT;
+    const CYAN = isDark ? CYAN_DARK : CYAN_LIGHT;
+    const HIGHLIGHT = isDark ? HIGHLIGHT_DARK : HIGHLIGHT_LIGHT;
 
     let width = 0;
     let height = 0;
@@ -43,46 +47,88 @@ export default function AmbientBackdrop({ variant = 'app' }) {
     };
     resize();
 
-    // 3D Terrain Wave Grid (perspective projected)
-    const COLS = 22;
-    const ROWS = 14;
-    const GRID_W = 1900;
-    const GRID_D = 1200;
+    // Stratified 3D grid across edge-to-edge & corner-to-corner (-0.58..0.58)
+    // and across 3 depth strata so there are no empty patches or center clumps.
+    const COLS = 9;
+    const ROWS = 6;
+    const SIZE_TIERS = [2.2, 3.2, 4.4];
+    const nodes = [];
 
-    // 3D Floating Polyhedron (Octahedron / Icosa-style wireframe + orbital nodes)
-    const phi = (1 + Math.sqrt(5)) / 2;
-    const rawVerts = [
-      [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
-      [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
-      [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
-    ].map(([x, y, z]) => {
-      const len = Math.hypot(x, y, z);
-      return [x / len, y / len, z / len];
-    });
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const idx = r * COLS + c;
+        const jx = Math.sin(idx * 17.3 + 1.1) * 0.34;
+        const jy = Math.cos(idx * 23.7 + 2.4) * 0.34;
+        const jz = Math.sin(idx * 31.1 + 0.7);
 
-    const edges = [];
-    for (let i = 0; i < rawVerts.length; i++) {
-      for (let j = i + 1; j < rawVerts.length; j++) {
-        const d = Math.hypot(
-          rawVerts[i][0] - rawVerts[j][0],
-          rawVerts[i][1] - rawVerts[j][1],
-          rawVerts[i][2] - rawVerts[j][2]
-        );
-        if (d < 1.15) edges.push([i, j]);
+        const nx = ((c + 0.5 + jx) / COLS - 0.5) * 1.16;
+        const ny = ((r + 0.5 + jy) / ROWS - 0.5) * 1.16;
+        const zBand = ((idx % 3) / 2) * 340 + jz * 75;
+
+        nodes.push({
+          id: idx,
+          nx,
+          ny,
+          baseZ: 140 + zBand,
+          size: SIZE_TIERS[idx % SIZE_TIERS.length],
+          isCyan: (r + c) % 2 === 0,
+          driftAmp: 7 + (idx % 4) * 3.5,
+          driftSpeed: 0.45 + (idx % 5) * 0.14,
+          phase: idx * 0.93,
+          pulseGlow: 0,
+        });
       }
     }
 
-    // 3D Floating Particle Constellation
-    const particles = Array.from({ length: 42 }, (_, idx) => ({
-      x: (Math.sin(idx * 19.3) * 0.5) * 1400,
-      y: (Math.cos(idx * 11.7) * 0.5) * 800,
-      z: (idx / 42) * 700 + 120,
-      r: (idx % 3) + 1.2,
-      speed: 0.22 + (idx % 5) * 0.08,
-    }));
+    // Build an even connected web: connect each node to its nearest neighbors in 3D
+    const edges = [];
+    const edgeSet = new Set();
+    const adj = Array.from({ length: nodes.length }, () => []);
+
+    nodes.forEach((a) => {
+      const neighbors = nodes
+        .filter((b) => b.id !== a.id)
+        .map((b) => {
+          const dx = (a.nx - b.nx) * 1.5;
+          const dy = a.ny - b.ny;
+          const dz = (a.baseZ - b.baseZ) / 900;
+          return { b, dist: Math.hypot(dx, dy, dz) };
+        })
+        .sort((u, v) => u.dist - v.dist)
+        .slice(0, 3);
+
+      neighbors.forEach(({ b, dist }) => {
+        if (dist > 0.46) return;
+        const lo = Math.min(a.id, b.id);
+        const hi = Math.max(a.id, b.id);
+        const key = `${lo}-${hi}`;
+        if (!edgeSet.has(key)) {
+          edgeSet.add(key);
+          const edgeIdx = edges.length;
+          edges.push({ a: nodes[lo], b: nodes[hi] });
+          adj[lo].push({ edgeIdx, nextId: hi, dir: 1 });
+          adj[hi].push({ edgeIdx, nextId: lo, dir: -1 });
+        }
+      });
+    });
+
+    // Distribute cyan light pulses evenly across the whole network
+    const pulseCount = Math.min(34, Math.max(16, Math.floor(edges.length * 0.42)));
+    const pulses = Array.from({ length: pulseCount }, (_, i) => {
+      const edgeIdx = Math.floor((i / pulseCount) * edges.length);
+      return {
+        edgeIdx,
+        dir: i % 2 === 0 ? 1 : -1,
+        progress: (i * 0.37) % 1,
+        speed: 0.0042 + (i % 4) * 0.0012,
+      };
+    });
 
     let mouseX = 0;
     let mouseY = 0;
+    let smoothX = 0;
+    let smoothY = 0;
+
     const onMove = (e) => {
       mouseX = (e.clientX / Math.max(1, width) - 0.5) * 2;
       mouseY = (e.clientY / Math.max(1, height) - 0.5) * 2;
@@ -92,144 +138,161 @@ export default function AmbientBackdrop({ variant = 'app' }) {
 
     let rafId = 0;
     let t = 0;
+    const FOV = 680;
 
-    const project = (x, y, z, fov = 620) => {
-      const depth = fov + z;
-      if (depth <= 20) return null;
-      const scale = fov / depth;
-      return {
-        x: width * 0.5 + x * scale,
-        y: height * 0.5 + y * scale,
-        scale,
-        z,
-      };
+    const projectNode = (n) => {
+      const driftY = Math.sin(t * n.driftSpeed + n.phase) * n.driftAmp;
+      const worldX = n.nx * width * 1.18;
+      const worldY = n.ny * height * 1.18 + driftY;
+      const worldZ = n.baseZ;
+
+      const depth = FOV + worldZ;
+      if (depth <= 40) return null;
+      const scale = FOV / depth;
+
+      const parallax = scale * 26;
+      const px = width * 0.5 + worldX * scale - smoothX * parallax;
+      const py = height * 0.5 + worldY * scale - smoothY * parallax;
+
+      const depthFade = Math.max(0.16, Math.min(1, 1.15 - worldZ / 560));
+
+      return { x: px, y: py, z: worldZ, scale, depthFade };
     };
 
     const draw = () => {
       ctx.clearRect(0, 0, width, height);
-      if (!prefersReduced) t += 0.011;
-
-      const camTiltX = mouseY * 0.08;
-      const camTiltY = mouseX * 0.08;
-
-      // 1. 3D Undulating Terrain Mesh in lower half
-      const projectedGrid = [];
-      for (let r = 0; r < ROWS; r++) {
-        const rowPts = [];
-        const zNorm = r / (ROWS - 1);
-        const z = 140 + zNorm * GRID_D;
-        for (let c = 0; c < COLS; c++) {
-          const xNorm = c / (COLS - 1) - 0.5;
-          const x = xNorm * GRID_W + camTiltY * 140;
-          const wave =
-            Math.sin(c * 0.48 + t * 1.4) * 34 +
-            Math.cos(r * 0.55 - t * 1.1) * 28;
-          const y = 210 + wave + zNorm * 140 + camTiltX * 90;
-          rowPts.push(project(x, y, z, 650));
-        }
-        projectedGrid.push(rowPts);
+      if (!prefersReduced) {
+        t += 0.015;
+        smoothX += (mouseX - smoothX) * 0.05;
+        smoothY += (mouseY - smoothY) * 0.05;
       }
 
-      const lineAlphaBase = isDark ? 0.16 : 0.12;
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const p = projectedGrid[r][c];
-          if (!p) continue;
-          const fade = Math.max(0, 1 - r / ROWS) * 0.95;
-
-          if (c < COLS - 1) {
-            const pr = projectedGrid[r][c + 1];
-            if (pr) {
-              ctx.beginPath();
-              ctx.moveTo(p.x, p.y);
-              ctx.lineTo(pr.x, pr.y);
-              ctx.strokeStyle = `rgba(${cyanRgb[0]},${cyanRgb[1]},${cyanRgb[2]},${(lineAlphaBase * fade).toFixed(3)})`;
-              ctx.lineWidth = 1;
-              ctx.stroke();
-            }
-          }
-          if (r < ROWS - 1) {
-            const pd = projectedGrid[r + 1][c];
-            if (pd) {
-              ctx.beginPath();
-              ctx.moveTo(p.x, p.y);
-              ctx.lineTo(pd.x, pd.y);
-              ctx.strokeStyle = `rgba(${tealRgb[0]},${tealRgb[1]},${tealRgb[2]},${(lineAlphaBase * fade * 0.85).toFixed(3)})`;
-              ctx.lineWidth = 1;
-              ctx.stroke();
-            }
-          }
-
-          if ((r + c) % 2 === 0) {
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, Math.max(1, 2.2 * p.scale), 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(${cyanRgb[0]},${cyanRgb[1]},${cyanRgb[2]},${((isDark ? 0.42 : 0.28) * fade).toFixed(3)})`;
-            ctx.fill();
-          }
-        }
+      const projected = new Array(nodes.length);
+      for (let i = 0; i < nodes.length; i++) {
+        if (!prefersReduced) nodes[i].pulseGlow *= 0.94;
+        projected[i] = projectNode(nodes[i]);
       }
 
-      // 2. 3D Rotating Icosahedron Wireframe (upper-right ambient sculpture)
-      const polyCenterX = variant === 'login' ? width * 0.74 : width * 0.82;
-      const polyCenterY = variant === 'login' ? height * 0.26 : height * 0.24;
-      const polyRadius = Math.min(width, height) * 0.16;
-      const rotY = t * 0.45 + camTiltY * 1.4;
-      const rotX = t * 0.28 + camTiltX * 1.4;
-      const cosY = Math.cos(rotY);
-      const sinY = Math.sin(rotY);
-      const cosX = Math.cos(rotX);
-      const sinX = Math.sin(rotX);
+      // 1. Thin, soft, semi-transparent connecting web lines
+      for (let i = 0; i < edges.length; i++) {
+        const edge = edges[i];
+        const pa = projected[edge.a.id];
+        const pb = projected[edge.b.id];
+        if (!pa || !pb) continue;
 
-      const polyProj = rawVerts.map(([vx, vy, vz]) => {
-        // Rotate around Y then X
-        const x1 = vx * cosY - vz * sinY;
-        const z1 = vx * sinY + vz * cosY;
-        const y2 = vy * cosX - z1 * sinX;
-        const z2 = vy * sinX + z1 * cosX;
-        const scale = 3.2 / (3.2 + z2);
-        return {
-          x: polyCenterX + x1 * polyRadius * scale,
-          y: polyCenterY + y2 * polyRadius * scale,
-          z: z2,
-          scale,
-        };
-      });
+        const fade = Math.min(pa.depthFade, pb.depthFade);
+        const alpha = (isDark ? 0.17 : 0.24) * fade;
+        const grad = ctx.createLinearGradient(pa.x, pa.y, pb.x, pb.y);
+        grad.addColorStop(0, rgba(edge.a.isCyan ? CYAN : TEAL, alpha));
+        grad.addColorStop(1, rgba(edge.b.isCyan ? CYAN : TEAL, alpha));
 
-      edges.forEach(([i, j]) => {
-        const a = polyProj[i];
-        const b = polyProj[j];
-        const depthAlpha = Math.max(0.05, Math.min(0.32, (1.4 - (a.z + b.z) * 0.35) * (isDark ? 0.18 : 0.13)));
         ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = `rgba(${cyanRgb[0]},${cyanRgb[1]},${cyanRgb[2]},${depthAlpha.toFixed(3)})`;
-        ctx.lineWidth = 1.25;
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(0.65, ((pa.scale + pb.scale) * 0.5) * (isDark ? 0.95 : 1.05));
         ctx.stroke();
-      });
+      }
 
-      polyProj.forEach((p) => {
-        const alpha = Math.max(0.08, Math.min(0.6, (1.3 - p.z * 0.4) * (isDark ? 0.35 : 0.25)));
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 2.5 * p.scale, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${tealRgb[0]},${tealRgb[1]},${tealRgb[2]},${alpha.toFixed(3)})`;
-        ctx.fill();
-      });
+      // 2. Small bright cyan pulses traveling node-to-node across the entire web
+      if (edges.length > 0) {
+        for (let i = 0; i < pulses.length; i++) {
+          const p = pulses[i];
+          const edge = edges[p.edgeIdx];
+          if (!edge) continue;
 
-      // 3. Drifting 3D depth particles
-      particles.forEach((pt, idx) => {
-        if (!prefersReduced) {
-          pt.z -= pt.speed;
-          if (pt.z < 60) pt.z = 780;
+          if (!prefersReduced) {
+            p.progress += p.speed;
+            if (p.progress >= 1) {
+              const arrivedNode = p.dir === 1 ? edge.b : edge.a;
+              arrivedNode.pulseGlow = 0.75;
+
+              const choices = adj[arrivedNode.id].filter((c) => c.edgeIdx !== p.edgeIdx);
+              const pool = choices.length > 0 ? choices : adj[arrivedNode.id];
+              if (pool.length > 0) {
+                const pick = pool[Math.floor(Math.random() * pool.length)];
+                p.edgeIdx = pick.edgeIdx;
+                p.dir = pick.dir;
+              }
+              p.progress = 0;
+            }
+          }
+
+          const startNode = p.dir === 1 ? edge.a : edge.b;
+          const endNode = p.dir === 1 ? edge.b : edge.a;
+          const pa = projected[startNode.id];
+          const pb = projected[endNode.id];
+          if (!pa || !pb) continue;
+
+          const px = pa.x + (pb.x - pa.x) * p.progress;
+          const py = pa.y + (pb.y - pa.y) * p.progress;
+          const pScale = pa.scale + (pb.scale - pa.scale) * p.progress;
+          const fade = pa.depthFade + (pb.depthFade - pa.depthFade) * p.progress;
+
+          const tail = Math.max(0, p.progress - 0.22);
+          const tx = pa.x + (pb.x - pa.x) * tail;
+          const ty = pa.y + (pb.y - pa.y) * tail;
+
+          const trailGrad = ctx.createLinearGradient(tx, ty, px, py);
+          trailGrad.addColorStop(0, rgba(CYAN, 0));
+          trailGrad.addColorStop(1, rgba(CYAN, (isDark ? 0.52 : 0.62) * fade));
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(px, py);
+          ctx.strokeStyle = trailGrad;
+          ctx.lineWidth = Math.max(0.9, 1.6 * pScale);
+          ctx.stroke();
+
+          const glowR = 6.5 * pScale;
+          const orb = ctx.createRadialGradient(px, py, 0, px, py, glowR);
+          orb.addColorStop(0, isDark ? `rgba(220,253,255,${(0.9 * fade).toFixed(3)})` : rgba(CYAN, 0.95 * fade));
+          orb.addColorStop(0.45, rgba(CYAN, (isDark ? 0.55 : 0.5) * fade));
+          orb.addColorStop(1, rgba(CYAN, 0));
+          ctx.beginPath();
+          ctx.arc(px, py, glowR, 0, Math.PI * 2);
+          ctx.fillStyle = orb;
+          ctx.fill();
         }
-        const p = project(pt.x + camTiltY * 90, pt.y + camTiltX * 70, pt.z, 540);
-        if (!p || p.x < -20 || p.x > width + 20 || p.y < -20 || p.y > height + 20) return;
-        const alpha = Math.max(0.04, Math.min(0.55, (1 - pt.z / 820) * (isDark ? 0.42 : 0.25)));
-        const rgb = idx % 2 === 0 ? cyanRgb : tealRgb;
+      }
+
+      // 3. Depth-sorted glowing 3D teal & cyan spheres
+      const order = nodes
+        .map((n, idx) => ({ n, p: projected[idx] }))
+        .filter((item) => item.p)
+        .sort((a, b) => b.p.z - a.p.z);
+
+      for (let i = 0; i < order.length; i++) {
+        const { n, p } = order[i];
+        const rgb = n.isCyan ? CYAN : TEAL;
+        const boost = n.pulseGlow * 0.4;
+        const r = (n.size + boost * 1.4) * p.scale;
+
+        const haloR = r * 3.8;
+        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
+        halo.addColorStop(0, rgba(rgb, ((isDark ? 0.28 : 0.24) + boost * 0.22) * p.depthFade));
+        halo.addColorStop(1, rgba(rgb, 0));
         ctx.beginPath();
-        ctx.arc(p.x, p.y, Math.max(0.8, pt.r * p.scale), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
+        ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+        ctx.fillStyle = halo;
         ctx.fill();
-      });
+
+        const sphereGrad = ctx.createRadialGradient(
+          p.x - r * 0.32,
+          p.y - r * 0.32,
+          r * 0.1,
+          p.x,
+          p.y,
+          r
+        );
+        sphereGrad.addColorStop(0, rgba(HIGHLIGHT, Math.min(0.95, (isDark ? 0.65 : 0.85) + boost) * p.depthFade));
+        sphereGrad.addColorStop(0.45, rgba(rgb, Math.min(0.92, (isDark ? 0.62 : 0.78) + boost) * p.depthFade));
+        sphereGrad.addColorStop(1, rgba(TEAL, ((isDark ? 0.28 : 0.45) + boost * 0.3) * p.depthFade));
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(1.2, r), 0, Math.PI * 2);
+        ctx.fillStyle = sphereGrad;
+        ctx.fill();
+      }
 
       if (!prefersReduced) {
         rafId = requestAnimationFrame(draw);
@@ -243,15 +306,12 @@ export default function AmbientBackdrop({ variant = 'app' }) {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('resize', resize);
     };
-  }, [state.theme, state.accent, variant]);
+  }, [state.theme, variant]);
 
   return (
     <div className={'ambient-bg ambient-' + variant} aria-hidden="true">
-      <div className="ambient-perspective-floor" />
+      <div className="ambient-cyan-wash" />
       <canvas ref={canvasRef} className="ambient-canvas" />
-      <div className="ambient-orb orb-1" />
-      <div className="ambient-orb orb-2" />
-      <div className="ambient-orb orb-3" />
     </div>
   );
 }

@@ -28,6 +28,7 @@ function Shell() {
   const { state } = useApp();
   const [page, setPage] = useState('dashboard');
   const [subs, setSubs] = useState({ datasets: 'upload', analyses: 'models' });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const validPages = [...(NAV_DEFS[state.role] || NAV_DEFS.user), 'pricing'];
   const activePage = validPages.includes(page) ? page : 'dashboard';
@@ -64,11 +65,11 @@ function Shell() {
   }, [activePage, subs, state]);
 
   return (
-    <div className="app-shell">
+    <div className={'app-shell' + (sidebarOpen ? '' : ' sidebar-hidden')}>
       <AmbientBackdrop variant="app" />
-      <Sidebar page={activePage} goPage={goPage} />
+      <Sidebar page={activePage} goPage={goPage} collapsed={!sidebarOpen} onHide={() => setSidebarOpen(false)} />
       <div className="main">
-        <Topbar page={activePage} goPage={goPage} />
+        <Topbar page={activePage} goPage={goPage} sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((v) => !v)} />
         <div className="page-content">
           <div className="page">{content}</div>
         </div>
