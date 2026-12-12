@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useApp } from '../state/store';
-import { authApi, setToken } from '../lib/api';
+import { authApi, usersApi, setToken } from '../lib/api';
 import AmbientBackdrop from './AmbientBackdrop';
-import { IconSparkle, IconCheck, IconUsers, IconTeams, IconShield, IconSun, IconMoon, IconArrowRight } from './Icons';
+import Toasts from './Toasts';
+import { IconSparkle, IconCheck, IconUsers, IconTeams, IconShield, IconSun, IconMoon, IconArrowRight, IconLock, IconLogOut } from './Icons';
 
 const ROLE_SHOWCASE = {
   user: {
@@ -23,7 +24,7 @@ const ROLE_SHOWCASE = {
     formTitleSignup: 'Create your Analyst account',
     formSubSignin: 'Sign in to access your datasets & ML workspace',
     formSubSignup: 'Start cleaning data and training models in minutes',
-    demoLabel: 'Continue with Analyst demo',
+    demoLabel: 'Continue with Solo Analyst demo',
   },
   admin: {
     badge: 'Admin Control Center',
@@ -58,20 +59,29 @@ export default function Login() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const effectiveAccountType = role === 'admin' ? 'team' : accountType;
-  const showcase = ROLE_SHOWCASE[role] || ROLE_SHOWCASE.user;
+  const effectiveRole = role;
+  const effectiveAccountType = effectiveRole === 'admin' ? 'team' : accountType;
+  const showcase = ROLE_SHOWCASE[effectiveRole] || ROLE_SHOWCASE.user;
+
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setError(null);
+  };
 
   const submit = async (e) => {
     e.preventDefault();
     setError(null);
     if (mode === 'signup' && !name.trim()) { setError('Please enter your full name.'); return; }
     if (!email.trim() || !/^\S+@\S+\.\S+$/.test(email)) { setError('Please enter a valid email address.'); return; }
-    if (!password || password.length < 4) { setError('Password must be at least 4 characters.'); return; }
+    if (!password || password.length < (mode === 'signup' ? 6 : 4)) {
+      setError(`Password must be at least ${mode === 'signup' ? 6 : 4} characters.`);
+      return;
+    }
 
     setLoading(true);
     try {
       const payload = mode === 'signup'
-        ? await authApi.signup({ name: name.trim(), email: email.trim(), password, role, accountType: effectiveAccountType })
+        ? await authApi.signup({ name: name.trim(), email: email.trim(), password, role: effectiveRole, accountType: effectiveAccountType })
         : await authApi.login({ email: email.trim(), password });
 
       const { token, user } = payload;
@@ -85,14 +95,14 @@ export default function Login() {
     }
   };
 
-  const quickDemo = async (asRole) => {
+  const quickDemo = async () => {
     setLoading(true);
     setError(null);
     try {
-      const { token, user } = await authApi.demo({ role: asRole });
+      const { token, user } = await authApi.demo({ role: 'user' });
       setToken(token);
       dispatch({ type: 'LOGIN', role: user.role, accountType: user.accountType, user });
-      toast(`Signed in with ${asRole === 'admin' ? 'Admin' : 'Analyst'} demo account.`);
+      toast('Signed in with Solo Analyst demo account.');
     } catch (err) {
       setError(err.message || 'Could not start the demo account.');
     } finally {
@@ -101,10 +111,10 @@ export default function Login() {
   };
 
   return (
-    <div className={'login-shell' + (role === 'admin' ? ' role-admin' : ' role-user')}>
+    <div className={'login-shell' + (effectiveRole === 'admin' ? ' role-admin' : ' role-user')}>
       <AmbientBackdrop variant="login" />
 
-      <div className={'login-visual' + (role === 'admin' ? ' is-admin' : '')}>
+      <div className={'login-visual' + (effectiveRole === 'admin' ? ' is-admin' : '')}>
         <span className="blob blob-a" /><span className="blob blob-b" />
         <div className="login-visual-grid" aria-hidden="true" />
 
@@ -119,9 +129,9 @@ export default function Login() {
             </div>
           </div>
 
-          <div key={role} className="login-role-showcase">
+          <div key={effectiveRole} className="login-role-showcase">
             <div className="login-showcase-badge">
-              {role === 'admin' ? <IconShield /> : <IconSparkle />}
+              {effectiveRole === 'admin' ? <IconShield /> : <IconSparkle />}
               <span>{showcase.badge}</span>
             </div>
 
@@ -163,8 +173,8 @@ export default function Login() {
           <div className="login-card">
             <div className="login-card-head">
               <div className="login-role-chip">
-                {role === 'admin' ? <IconShield /> : <IconUsers />}
-                <span>{role === 'admin' ? 'Administrator Portal' : 'Analyst Portal'}</span>
+                {effectiveRole === 'admin' ? <IconShield /> : <IconUsers />}
+                <span>{effectiveRole === 'admin' ? 'Administrator Portal' : 'Analyst Portal'}</span>
               </div>
               <div className="section-title" style={{ fontSize: 20, marginTop: 6 }}>
                 {mode === 'signin' ? showcase.formTitleSignin : showcase.formTitleSignup}
@@ -178,13 +188,13 @@ export default function Login() {
             <div className="login-role-switch" role="tablist" aria-label="Select role">
               <div
                 className="login-role-slider"
-                style={{ transform: role === 'admin' ? 'translateX(100%)' : 'translateX(0%)' }}
+                style={{ transform: effectiveRole === 'admin' ? 'translateX(100%)' : 'translateX(0%)' }}
               />
               <button
                 type="button"
                 role="tab"
-                aria-selected={role === 'user'}
-                className={'login-role-opt' + (role === 'user' ? ' active' : '')}
+                aria-selected={effectiveRole === 'user'}
+                className={'login-role-opt' + (effectiveRole === 'user' ? ' active' : '')}
                 onClick={() => setRole('user')}
               >
                 <IconUsers />
@@ -196,8 +206,8 @@ export default function Login() {
               <button
                 type="button"
                 role="tab"
-                aria-selected={role === 'admin'}
-                className={'login-role-opt' + (role === 'admin' ? ' active' : '')}
+                aria-selected={effectiveRole === 'admin'}
+                className={'login-role-opt' + (effectiveRole === 'admin' ? ' active' : '')}
                 onClick={() => setRole('admin')}
               >
                 <IconShield />
@@ -208,7 +218,7 @@ export default function Login() {
               </button>
             </div>
 
-            {role === 'user' && (
+            {effectiveRole === 'user' && (
               <div className="field login-account-type-wrap">
                 <label>How are you working?</label>
                 <div className="account-type-row">
@@ -250,26 +260,164 @@ export default function Login() {
 
               <button className="btn btn-primary btn-lg" style={{ width: '100%', marginTop: 4 }} disabled={loading}>
                 <span>{loading ? 'Signing in…' : (mode === 'signin' ? 'Sign In' : 'Create Account')}</span>
-                {!loading && <IconArrowRight />}
+                {!loading && <IconArrowRight stroke="currentColor" />}
               </button>
             </form>
 
-            <div className="dz-divider">or</div>
-            <button className="btn btn-secondary" style={{ width: '100%' }} onClick={() => quickDemo(role)} disabled={loading}>
-              <IconSparkle style={{ width: 15, height: 15, stroke: 'var(--teal)' }} />
-              {showcase.demoLabel}
-            </button>
+            {effectiveRole === 'user' && effectiveAccountType === 'solo' && (
+              <>
+                <div className="dz-divider">or</div>
+                <button className="btn btn-secondary" style={{ width: '100%' }} onClick={quickDemo} disabled={loading}>
+                  <IconSparkle style={{ width: 15, height: 15, stroke: 'var(--teal)' }} />
+                  {showcase.demoLabel}
+                </button>
+              </>
+            )}
 
             <div className="login-switch">
               {mode === 'signin' ? (
-                <>Don't have an account? <button type="button" onClick={() => setMode('signup')}>Sign up</button></>
+                <>Don't have an account? <button type="button" onClick={() => switchMode('signup')}>Sign up</button></>
               ) : (
-                <>Already have an account? <button type="button" onClick={() => setMode('signin')}>Sign in</button></>
+                <>Already have an account? <button type="button" onClick={() => switchMode('signin')}>Sign in</button></>
               )}
             </div>
           </div>
         </div>
       </div>
+      <Toasts />
+    </div>
+  );
+}
+
+export function ForcePasswordChange() {
+  const { state, dispatch, toast, refreshRoleData } = useApp();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (!currentPassword) { setError('Please enter your temporary current password.'); return; }
+    if (!newPassword || newPassword.length < 6) { setError('New password must be at least 6 characters.'); return; }
+    if (newPassword !== confirmPassword) { setError('New passwords do not match.'); return; }
+    if (newPassword === currentPassword) { setError('Please choose a new password different from the temporary one.'); return; }
+
+    setSaving(true);
+    try {
+      const res = await usersApi.changeMyPassword({ currentPassword, newPassword });
+      dispatch({ type: 'UPDATE_AUTH_USER', user: res.user });
+      await refreshRoleData(res.user);
+      toast('Password updated. Welcome to Datanova!');
+    } catch (err) {
+      setError(err.message || 'Could not update password.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={'login-shell' + (state.role === 'admin' ? ' role-admin' : ' role-user')}>
+      <AmbientBackdrop variant="login" />
+      <div className={'login-visual' + (state.role === 'admin' ? ' is-admin' : '')}>
+        <span className="blob blob-a" /><span className="blob blob-b" />
+        <div className="login-visual-grid" aria-hidden="true" />
+        <div className="login-visual-inner">
+          <div className="brand" style={{ marginBottom: 22, padding: 0 }}>
+            <div className="brand-mark">
+              <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" /></svg>
+            </div>
+            <div>
+              <div className="brand-name" style={{ color: '#fff', fontSize: 19 }}>Datanova</div>
+              <div className="brand-sub" style={{ color: 'rgba(255,255,255,0.65)' }}>Account Security</div>
+            </div>
+          </div>
+          <div className="login-role-showcase">
+            <div className="login-showcase-badge">
+              <IconLock />
+              <span>First Login Required</span>
+            </div>
+            <div className="login-visual-title">Replace your temporary password before opening your workspace.</div>
+            <ul className="login-feature-list">
+              <li><IconCheck /><span>Your account was created by an administrator with a temporary password</span></li>
+              <li><IconCheck /><span>Choose a personal password of at least 6 characters</span></li>
+              <li><IconCheck /><span>You will only see this screen once after a reset</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div className="login-form-side">
+        <div className="login-card-surface">
+          <div className="login-card">
+            <div className="login-card-head">
+              <div className="login-role-chip">
+                <IconLock />
+                <span>{state.authUser?.email || 'Account Security'}</span>
+              </div>
+              <div className="section-title" style={{ fontSize: 20, marginTop: 6 }}>
+                Set Your New Password
+              </div>
+              <div className="section-sub">
+                Signed in as {state.authUser?.name || 'User'}. Update your temporary password to continue.
+              </div>
+            </div>
+
+            <form onSubmit={submit}>
+              <div className="field">
+                <label>Temporary Password</label>
+                <input
+                  className="select-box"
+                  type="password"
+                  placeholder="Enter temporary password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>New Password</label>
+                <input
+                  className="select-box"
+                  type="password"
+                  placeholder="At least 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Confirm New Password</label>
+                <input
+                  className="select-box"
+                  type="password"
+                  placeholder="Repeat new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+
+              {error && <div className="target-warn" style={{ marginBottom: 12 }}>{error}</div>}
+
+              <button className="btn btn-primary btn-lg" style={{ width: '100%', marginTop: 4 }} disabled={saving}>
+                <span>{saving ? 'Updating Password…' : 'Update Password & Continue'}</span>
+                {!saving && <IconArrowRight stroke="currentColor" />}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ width: '100%', marginTop: 12 }}
+              onClick={() => dispatch({ type: 'LOGOUT' })}
+            >
+              <IconLogOut stroke="currentColor" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+      <Toasts />
     </div>
   );
 }

@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { useApp } from '../../state/store';
-import { IconSun, IconMoon, IconCrown, IconZap, IconArrowRight, IconLogOut, IconCheck, IconShield } from '../Icons';
+import { usersApi } from '../../lib/api';
+import { IconSun, IconMoon, IconCrown, IconZap, IconArrowRight, IconLogOut, IconCheck, IconShield, IconLock } from '../Icons';
 
 const ACCENTS = [
   { name: 'Teal', bg: 'linear-gradient(135deg,#0F9C8F,#22D3EE)' },
@@ -37,15 +39,43 @@ function getInitials(name) {
 }
 
 export default function Settings({ goPage }) {
-  const { state, dispatch, toast, currentUser, isSolo } = useApp();
+  const { state, dispatch, toast, currentUser, currentTeam, isSolo } = useApp();
   const u = currentUser();
+  const myTeam = currentTeam();
   const profileName = state.authUser?.name || u?.name || 'User';
   const profileEmail = state.authUser?.email || u?.email || 'analyst@datanova.demo';
   const initials = getInitials(profileName);
 
-  const effectivePlan = state.role === 'admin' ? (state.plan || 'enterprise') : (state.plan || 'free');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwError, setPwError] = useState(null);
+  const [pwSaving, setPwSaving] = useState(false);
+
+  const effectivePlan = state.plan || 'free';
   const planMeta = PLAN_DETAILS[effectivePlan] || PLAN_DETAILS.free;
   const prefs = state.preferences || { autoExport: false, includeMeta: true };
+
+  const submitPassword = async (e) => {
+    e.preventDefault();
+    setPwError(null);
+    if (!currentPassword) { setPwError('Enter your current password.'); return; }
+    if (!newPassword || newPassword.length < 6) { setPwError('New password must be at least 6 characters.'); return; }
+    if (newPassword !== confirmPassword) { setPwError('New passwords do not match.'); return; }
+    setPwSaving(true);
+    try {
+      const res = await usersApi.changeMyPassword({ currentPassword, newPassword });
+      dispatch({ type: 'UPDATE_AUTH_USER', user: res.user });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast('Password updated successfully.');
+    } catch (err) {
+      setPwError(err.message || 'Could not update password.');
+    } finally {
+      setPwSaving(false);
+    }
+  };
 
   const togglePref = (key, label) => {
     const next = !prefs[key];
@@ -66,15 +96,20 @@ export default function Settings({ goPage }) {
               <span className={'pill ' + (state.role === 'admin' ? 'pill-gradient' : (isSolo() ? 'pill-emerald' : 'pill-neutral'))}>
                 {state.role === 'admin' ? 'Organization Admin' : (isSolo() ? 'Solo Analyst' : 'Team Analyst')}
               </span>
-              <span className={'pill ' + planMeta.pillClass} style={{ textTransform: 'uppercase' }}>
-                {effectivePlan === 'free' ? <IconZap style={{ width: 12, height: 12 }} /> : <IconCrown style={{ width: 12, height: 12 }} />}
-                {planMeta.label} Plan
-              </span>
+              {myTeam && state.role !== 'admin' && (
+                <span className="pill pill-neutral">{myTeam.name}</span>
+              )}
+              {state.role !== 'admin' && (
+                <span className={'pill ' + planMeta.pillClass} style={{ textTransform: 'uppercase' }}>
+                  {effectivePlan === 'free' ? <IconZap style={{ width: 12, height: 12 }} /> : <IconCrown style={{ width: 12, height: 12 }} />}
+                  {planMeta.label} Plan
+                </span>
+              )}
             </div>
           </div>
         </div>
         <button className="btn btn-secondary" onClick={() => dispatch({ type: 'LOGOUT' })}>
-          <IconLogOut />
+          <IconLogOut stroke="currentColor" />
           Log Out
         </button>
       </div>
@@ -170,61 +205,112 @@ export default function Settings({ goPage }) {
           </div>
         </div>
 
-        {/* Right column: Subscription & Workspace */}
+        {/* Right column: Workspace, Subscription (analysts only) & Account Security */}
         <div className="card settings-panel">
           <div className="settings-panel-head">
-            <div className="section-title">Subscription &amp; Workspace</div>
-            <div className="section-sub">Manage your active plan limits and account governance</div>
+            <div className="section-title">
+              {state.role === 'admin' ? 'Account & Governance' : 'Subscription & Workspace'}
+            </div>
+            <div className="section-sub">
+              {state.role === 'admin'
+                ? 'Manage your administrator credentials and governance posture'
+                : 'Manage your active plan limits and account security'}
+            </div>
           </div>
 
-          <div
-            role="button"
-            tabIndex={0}
-            className="settings-plan-card"
-            onClick={() => goPage?.('pricing')}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goPage?.('pricing'); } }}
-          >
-            <div className="settings-plan-top">
-              <div>
-                <div className="settings-plan-eyebrow">Subscription Plan</div>
-                <div className="settings-plan-name">
-                  {planMeta.label} Tier
-                  <span className={'pill ' + planMeta.pillClass} style={{ textTransform: 'uppercase' }}>
-                    {effectivePlan}
-                  </span>
+          {state.role !== 'admin' && (
+            <div
+              role="button"
+              tabIndex={0}
+              className="settings-plan-card"
+              onClick={() => goPage?.('pricing')}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goPage?.('pricing'); } }}
+            >
+              <div className="settings-plan-top">
+                <div>
+                  <div className="settings-plan-eyebrow">Subscription Plan</div>
+                  <div className="settings-plan-name">
+                    {planMeta.label} Tier
+                    <span className={'pill ' + planMeta.pillClass} style={{ textTransform: 'uppercase' }}>
+                      {effectivePlan}
+                    </span>
+                  </div>
+                </div>
+                <div className="settings-plan-icon">
+                  {effectivePlan === 'free' ? <IconZap /> : <IconCrown />}
                 </div>
               </div>
-              <div className="settings-plan-icon">
-                {effectivePlan === 'free' ? <IconZap /> : <IconCrown />}
+              <p className="settings-plan-desc">{planMeta.desc}</p>
+              {state.planExpiresAt && (
+                <div className="settings-plan-expiry">
+                  Active through {new Date(state.planExpiresAt).toLocaleDateString()}
+                </div>
+              )}
+              <div className="settings-plan-footer">
+                <span>{planMeta.action}</span>
+                <IconArrowRight />
               </div>
             </div>
-            <p className="settings-plan-desc">{planMeta.desc}</p>
-            {state.planExpiresAt && (
-              <div className="settings-plan-expiry">
-                Active through {new Date(state.planExpiresAt).toLocaleDateString()}
-              </div>
-            )}
-            <div className="settings-plan-footer">
-              <span>{planMeta.action}</span>
-              <IconArrowRight />
-            </div>
-          </div>
+          )}
 
           <div className="settings-row">
             <div>
-              <div className="settings-label">Account Type</div>
+              <div className="settings-label">Role &amp; Workspace</div>
               <div className="settings-sub">
                 {state.role === 'admin'
-                  ? 'Administrator — oversees teams, certifications & requests'
+                  ? 'Administrator — oversees users, teams, certifications & requests'
                   : isSolo()
                     ? 'Solo — datasets skip admin approval and train immediately'
-                    : 'Team — datasets go through admin certification'}
+                    : (myTeam ? `Team (${myTeam.name}) — datasets go through admin certification` : 'Team — awaiting team assignment by administrator')}
               </div>
             </div>
-            <span className={'pill ' + (isSolo() ? 'pill-emerald' : 'pill-neutral')}>
+            <span className={'pill ' + (state.role === 'admin' ? 'pill-gradient' : (isSolo() ? 'pill-emerald' : 'pill-neutral'))}>
               {state.role === 'admin' ? 'Admin' : (isSolo() ? 'Solo' : 'Team')}
             </span>
           </div>
+
+          <form onSubmit={submitPassword} style={{ padding: '14px 0', borderBottom: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <IconLock style={{ width: 15, height: 15, stroke: 'var(--teal)' }} />
+              <div className="settings-label">Change Password</div>
+            </div>
+            <div className="field">
+              <label>Current Password</label>
+              <input
+                className="select-box"
+                type="password"
+                placeholder="Enter current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+            </div>
+            <div className="checkout-field-row">
+              <div className="field">
+                <label>New Password</label>
+                <input
+                  className="select-box"
+                  type="password"
+                  placeholder="Min 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Confirm Password</label>
+                <input
+                  className="select-box"
+                  type="password"
+                  placeholder="Repeat new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+            </div>
+            {pwError && <div className="target-warn" style={{ marginBottom: 10 }}>{pwError}</div>}
+            <button type="submit" className="btn btn-primary btn-sm" disabled={pwSaving}>
+              {pwSaving ? 'Saving…' : 'Update Password'}
+            </button>
+          </form>
 
           <div className="settings-row" style={{ borderBottom: 'none', paddingBottom: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

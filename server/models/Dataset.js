@@ -41,6 +41,9 @@ const datasetSchema = new mongoose.Schema(
     certification: {
       status: { type: String, enum: ['draft', 'pending', 'certified', 'rejected'], default: 'draft' },
       rejectionReason: { type: String, default: null },
+      reviewNote: { type: String, default: null },
+      reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      reviewedAt: { type: Date, default: null },
       submittedAt: { type: Date, default: null },
     },
   },
@@ -50,14 +53,23 @@ const datasetSchema = new mongoose.Schema(
 // Lightweight summary for list views — never sends full row data over the wire
 // just to render a table of "your datasets".
 datasetSchema.methods.toSummary = function () {
+  const rowCount = Array.isArray(this.data) ? this.data.length : 0;
+  const colCount = Array.isArray(this.columns) ? this.columns.length : 0;
+  const totalCells = rowCount * Math.max(1, colCount);
+  const missing = this.before?.missing || 0;
+  const missingPct = totalCells > 0 ? Number(((missing / totalCells) * 100).toFixed(1)) : 0;
   return {
     id: this._id,
+    owner: this.owner,
+    teamId: this.teamId || null,
     fileName: this.fileName,
-    rows: Array.isArray(this.data) ? this.data.length : 0,
-    cols: this.columns.length,
-    missing: this.before.missing,
-    duplicates: this.before.duplicates,
+    rows: rowCount,
+    cols: colCount,
+    missing,
+    missingPct,
+    duplicates: this.before?.duplicates || 0,
     targetColumn: this.targetColumn,
+    cleaningStatus: this.cleaningStatus || {},
     certification: this.certification,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,

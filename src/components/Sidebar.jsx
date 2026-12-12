@@ -9,8 +9,8 @@ const NAV_DEFS = {
   ],
   admin: [
     { page: 'dashboard', label: 'Dashboard' }, { page: 'users', label: 'Users' }, { page: 'teams', label: 'Teams' },
-    { page: 'templates', label: 'Templates' }, { page: 'certification', label: 'Dataset Certification' },
-    { page: 'requests', label: 'Analysis Requests' }, { page: 'reports', label: 'Reports' }, { page: 'visuals', label: 'Visual Reports' },
+    { page: 'certification', label: 'Dataset Certification' },
+    { page: 'requests', label: 'Analysis Approval' }, { page: 'reports', label: 'Reports' }, { page: 'visuals', label: 'Visual Reports' },
     { page: 'settings', label: 'Settings' },
   ],
 };
@@ -95,21 +95,23 @@ export default function Sidebar({ page, goPage, collapsed, onHide }) {
 
       <div className="sidebar-spacer" />
 
-      <button
-        type="button"
-        className={'sidebar-cta' + (page === 'pricing' ? ' active' : '')}
-        onClick={() => goPage('pricing')}
-        title="View subscription plans"
-      >
-        <div className="sidebar-cta-top">
-          <span className="sidebar-plan-badge">
-            {plan === 'free' ? <IconZap /> : <IconCrown />}
-            {planInfo.badge}
-          </span>
-        </div>
-        <h4>{planInfo.title}</h4>
-        <p>{planInfo.desc}</p>
-      </button>
+      {state.role !== 'admin' && (
+        <button
+          type="button"
+          className={'sidebar-cta' + (page === 'pricing' ? ' active' : '')}
+          onClick={() => goPage('pricing')}
+          title="View subscription plans"
+        >
+          <div className="sidebar-cta-top">
+            <span className="sidebar-plan-badge">
+              {plan === 'free' ? <IconZap /> : <IconCrown />}
+              {planInfo.badge}
+            </span>
+          </div>
+          <h4>{planInfo.title}</h4>
+          <p>{planInfo.desc}</p>
+        </button>
+      )}
 
       <div className="profile-block">
         <button

@@ -14,7 +14,7 @@ const PAGE_TITLES = {
   users: 'Users',
   teams: 'Teams',
   certification: 'Dataset Certification',
-  requests: 'Analysis Requests',
+  requests: 'Analysis Approval',
   pricing: 'Plans & Subscription',
 };
 
@@ -26,7 +26,7 @@ function getInitials(name) {
 }
 
 export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSidebar }) {
-  const { state, dispatch, hasData, currentUser } = useApp();
+  const { state, dispatch, hasData, currentUser, markNotificationsRead, clearNotifications } = useApp();
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef(null);
 
@@ -59,7 +59,7 @@ export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSideb
     const next = !notifOpen;
     setNotifOpen(next);
     if (next && unreadCount > 0) {
-      dispatch({ type: 'MARK_NOTIFICATIONS_READ' });
+      markNotificationsRead();
     }
   };
 
@@ -98,15 +98,26 @@ export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSideb
       </div>
 
       <div className="topbar-actions">
-        <button
-          type="button"
-          className={'topbar-plan-pill plan-' + plan + (page === 'pricing' ? ' active' : '')}
-          title="View subscription plans"
-          onClick={() => goPage('pricing')}
-        >
-          {plan === 'free' ? <IconZap /> : <IconCrown />}
-          <span>{plan.toUpperCase()}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 2 }}>
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-1)', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {profileName}
+          </span>
+          <span className={'pill ' + (state.role === 'admin' ? 'pill-gradient' : 'pill-emerald')}>
+            {state.role === 'admin' ? 'Admin' : 'Analyst'}
+          </span>
+        </div>
+
+        {state.role !== 'admin' && (
+          <button
+            type="button"
+            className={'topbar-plan-pill plan-' + plan + (page === 'pricing' ? ' active' : '')}
+            title="View subscription plans"
+            onClick={() => goPage('pricing')}
+          >
+            {plan === 'free' ? <IconZap /> : <IconCrown />}
+            <span>{plan.toUpperCase()}</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -144,7 +155,7 @@ export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSideb
                   <button
                     type="button"
                     className="notif-clear-btn"
-                    onClick={() => dispatch({ type: 'CLEAR_NOTIFICATIONS' })}
+                    onClick={clearNotifications}
                   >
                     <IconTrash /> Clear
                   </button>
@@ -163,8 +174,9 @@ export default function Topbar({ page, goPage, sidebarOpen = true, onToggleSideb
                     <button
                       type="button"
                       key={n.id}
-                      className={'notif-item' + (n.targetPage ? ' clickable' : '')}
+                      className={'notif-item' + (n.targetPage ? ' clickable' : '') + (!n.read ? ' unread' : '')}
                       onClick={() => {
+                        if (!n.read) markNotificationsRead(n.id);
                         if (n.targetPage) goPage(n.targetPage);
                         setNotifOpen(false);
                       }}

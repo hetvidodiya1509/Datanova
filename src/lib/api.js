@@ -1,18 +1,29 @@
 // Central place for all calls to the Datanova backend.
-// Keeps components free of fetch() boilerplate.
 
 const API_BASE = 'http://localhost:5000/api';
 const TOKEN_KEY = 'datanova_token';
 
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = fn;
+}
+
+// Per-tab sessionStorage keeps separate tabs (e.g. Admin in one tab, Analyst in another)
+// from overwriting each other's JWT while still surviving page refreshes in the same tab.
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  return sessionStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
+  if (token) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    localStorage.removeItem(TOKEN_KEY);
+  }
 }
 
 export function clearToken() {
+  sessionStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_KEY);
 }
 
@@ -30,7 +41,10 @@ async function request(path, options = {}) {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    // Server sends { message: '...' } on errors — surface that to the UI
+    const isPublicAuth = path.startsWith('/auth/login') || path.startsWith('/auth/signup') || path.startsWith('/auth/demo');
+    if (res.status === 401 && !isPublicAuth && token && unauthorizedHandler) {
+      unauthorizedHandler(data.message || 'Session expired. Please sign in again.');
+    }
     throw new Error(data.message || 'Something went wrong. Please try again.');
   }
   return data;
@@ -60,13 +74,16 @@ export const teamsApi = {
   update: (teamId, { name, description, leaderId }) =>
     request(`/teams/${teamId}`, { method: 'PUT', body: JSON.stringify({ name, description, leaderId }) }),
 
+  addMember: (teamId, userId) =>
+    request(`/teams/${teamId}/members`, { method: 'POST', body: JSON.stringify({ userId }) }),
+
+  removeMember: (teamId, userId) =>
+    request(`/teams/${teamId}/members/${userId}`, { method: 'DELETE' }),
+
   remove: (teamId) => request(`/teams/${teamId}`, { method: 'DELETE' }),
 };
 
 export const datasetsApi = {
-  // Only call this once cleaning is finished — the backend rejects the
-  // save until cleaningStatus.ready === 'done'. Only the cleaned `data`
-  // is sent; the raw upload never leaves the browser.
   create: ({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails, preScaleData, preScaleColumns }) =>
     request('/datasets', { method: 'POST', body: JSON.stringify({ fileName, columns, data, dtypes, targetColumn, before, cleaningStatus, cleaningDetails, preScaleData, preScaleColumns }) }),
 
@@ -83,43 +100,48 @@ export const datasetsApi = {
   // Admin certification queue
   certificationQueue: () => request('/datasets/certification/queue', { method: 'GET' }),
 
-  certificationDecision: (id, { status, reason }) =>
-    request(`/datasets/${id}/certification/decision`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+  certificationDecision: (id, { status, note, reason }) =>
+    request(`/datasets/${id}/certification/decision`, { method: 'PUT', body: JSON.stringify({ status, note, reason }) }),
 };
 
 export const analysisRequestsApi = {
-  create: ({ datasetId, templateId, templateName }) =>
-    request('/analysis-requests', { method: 'POST', body: JSON.stringify({ datasetId, templateId, templateName }) }),
+  create: (payload) =>
+    request('/analysis-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   mine: () => request('/analysis-requests/mine', { method: 'GET' }),
+
+  complete: (id) => request(`/analysis-requests/${id}/complete`, { method: 'PUT' }),
 
   // Admin queue
   queue: () => request('/analysis-requests', { method: 'GET' }),
 
-  decision: (id, { status, reason }) =>
-    request(`/analysis-requests/${id}/decision`, { method: 'PUT', body: JSON.stringify({ status, reason }) }),
+  decision: (id, { status, note, reason }) =>
+    request(`/analysis-requests/${id}/decision`, { method: 'PUT', body: JSON.stringify({ status, note, reason }) }),
 
   setNotes: (id, { priority, reviewNotes }) =>
     request(`/analysis-requests/${id}/notes`, { method: 'PUT', body: JSON.stringify({ priority, reviewNotes }) }),
 };
 
 export const reportsApi = {
-  // Saves (or overwrites) the dashboard for this dataset — one per dataset+owner.
-  save: ({ datasetId, layoutTemplate, targetColumn, kpis, charts, insights }) =>
-    request('/reports', { method: 'POST', body: JSON.stringify({ datasetId, layoutTemplate, targetColumn, kpis, charts, insights }) }),
+  save: (payload) =>
+    request('/reports', { method: 'POST', body: JSON.stringify(payload) }),
 
-  list: () => request('/reports', { method: 'GET' }),
+  list: (type) => request(type ? `/reports?type=${encodeURIComponent(type)}` : '/reports', { method: 'GET' }),
+
+  get: (id) => request(`/reports/${id}`, { method: 'GET' }),
 
   getByDataset: (datasetId) => request(`/reports/dataset/${datasetId}`, { method: 'GET' }),
 
   setLayout: (id, layoutTemplate) => request(`/reports/${id}`, { method: 'PUT', body: JSON.stringify({ layoutTemplate }) }),
 
+  update: (id, fields) => request(`/reports/${id}`, { method: 'PUT', body: JSON.stringify(fields) }),
+
   remove: (id) => request(`/reports/${id}`, { method: 'DELETE' }),
 };
 
-// Text generation via the backend's Gemini proxy. The browser only sends a
-// `kind` and aggregate `facts` (counts, rates, column names, metrics) — never
-// raw rows, and never the API key.
 export const aiApi = {
   generate: ({ kind, facts }) =>
     request('/ai/generate', { method: 'POST', body: JSON.stringify({ kind, facts }) }),
@@ -128,13 +150,33 @@ export const aiApi = {
 export const usersApi = {
   list: () => request('/users', { method: 'GET' }),
 
-  update: (userId, { role, teamId, roleTitle, accountType }) =>
-    request(`/users/${userId}`, { method: 'PUT', body: JSON.stringify({ role, teamId, roleTitle, accountType }) }),
+  create: ({ name, email, role, teamId, temporaryPassword, roleTitle }) =>
+    request('/users', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, role, teamId, temporaryPassword, roleTitle }),
+    }),
+
+  update: (userId, fields) =>
+    request(`/users/${userId}`, { method: 'PUT', body: JSON.stringify(fields) }),
+
+  resetPassword: (userId, temporaryPassword) =>
+    request(`/users/${userId}/reset-password`, { method: 'PUT', body: JSON.stringify({ temporaryPassword }) }),
 
   remove: (userId) => request(`/users/${userId}`, { method: 'DELETE' }),
+
+  changeMyPassword: ({ currentPassword, newPassword }) =>
+    request('/users/me/password', { method: 'PUT', body: JSON.stringify({ currentPassword, newPassword }) }),
 };
 
 export const paymentsApi = {
   activate: ({ plan, billing }) =>
     request('/payments/activate', { method: 'POST', body: JSON.stringify({ plan, billing }) }),
+};
+
+export const notificationsApi = {
+  list: () => request('/notifications', { method: 'GET' }),
+
+  markRead: (id) => request('/notifications/read', { method: 'PUT', body: JSON.stringify(id ? { id } : {}) }),
+
+  clear: () => request('/notifications', { method: 'DELETE' }),
 };

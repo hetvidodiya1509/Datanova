@@ -33,7 +33,7 @@ export default function Datasets({ sub, goSub }) {
 }
 
 function SavedDatasetsList({ onLoaded }) {
-  const { state, dispatch, toast } = useApp();
+  const { state, dispatch, toast, refreshRoleData } = useApp();
   const [datasets, setDatasets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingId, setLoadingId] = useState(null);
@@ -53,7 +53,7 @@ function SavedDatasetsList({ onLoaded }) {
     try {
       const { dataset } = await datasetsApi.get(id);
       dispatch({ type: 'LOAD_SAVED_DATASET', payload: dataset });
-      toast(`Loaded "${dataset.fileName}".`);
+      toast(dataset.isOwner === false ? `Opened teammate dataset "${dataset.fileName}" (read-only).` : `Loaded "${dataset.fileName}".`);
       onLoaded?.();
     } catch (err) {
       toast(err.message || 'Could not load this dataset.');
@@ -71,11 +71,10 @@ function SavedDatasetsList({ onLoaded }) {
     try {
       await datasetsApi.remove(d.id);
       setDatasets((prev) => prev.filter((x) => x.id !== d.id));
-      // If this is the dataset currently open, it no longer has a saved copy.
-      // The cleaned data stays on screen; it just isn't linked to the database any more.
       if (state.savedDatasetId === d.id) {
-        dispatch({ type: 'SET_SAVED_DATASET_ID', id: null, certification: { status: 'draft', rejectionReason: null, submittedAt: null } });
+        dispatch({ type: 'SET_SAVED_DATASET_ID', id: null, readOnly: false, certification: { status: 'draft', rejectionReason: null, reviewNote: null, reviewedByName: null, reviewedAt: null, submittedAt: null } });
       }
+      refreshRoleData();
       toast(`Deleted "${d.fileName}".`);
     } catch (err) {
       toast(err.message || 'Could not delete this dataset.');
@@ -84,33 +83,61 @@ function SavedDatasetsList({ onLoaded }) {
     }
   };
 
-  if (loading || datasets.length === 0) return null; // nothing saved yet — don't clutter the upload screen
+  if (loading || datasets.length === 0) return null;
+
+  const certPill = { draft: 'pill-neutral', pending: 'pill-amber', certified: 'pill-emerald', rejected: 'pill-rose' };
 
   return (
     <div className="card" style={{ padding: 20 }}>
-      <div className="section-title" style={{ fontSize: 15, marginBottom: 2 }}>Your Saved Datasets</div>
-      <div className="section-sub" style={{ marginBottom: 12 }}>Cleaned datasets you've saved before — pick one up where you left off.</div>
+      <div className="section-title" style={{ fontSize: 15, marginBottom: 2 }}>Saved &amp; Team Datasets</div>
+      <div className="section-sub" style={{ marginBottom: 12 }}>Datasets you saved or shared within your team. Teammate datasets open read-only.</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {datasets.map((d) => (
-          <div key={d.id} className="queue-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-              {/* Fixed-size, non-shrinking icon slot so every row's text starts at the same x. */}
-              <span style={{ flexShrink: 0, display: 'inline-flex' }}><IconFile style={{ width: 18, height: 18 }} /></span>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5, wordBreak: 'break-word' }}>{d.fileName}</div>
-                <div className="section-sub">{d.rows.toLocaleString()} rows · {d.cols} columns · {d.certification.status}</div>
+        {datasets.map((d) => {
+          const isOwner = d.isOwner !== undefined ? d.isOwner : (d.ownerId === state.authUser?.id);
+          const certStatus = d.certification?.status || 'draft';
+          const isPending = certStatus === 'pending';
+          const note = d.certification?.rejectionReason || d.certification?.reviewNote;
+
+          return (
+            <div key={d.id} className="queue-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                <span style={{ flexShrink: 0, display: 'inline-flex' }}><IconFile style={{ width: 18, height: 18 }} /></span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 700, fontSize: 13.5, wordBreak: 'break-word' }}>{d.fileName}</span>
+                    <span className={'pill ' + (certPill[certStatus] || 'pill-neutral')} style={{ textTransform: 'capitalize' }}>
+                      {certStatus}
+                    </span>
+                    {!isOwner && <span className="pill pill-neutral">Team · Read-only</span>}
+                  </div>
+                  <div className="section-sub">
+                    {d.rows.toLocaleString()} rows · {d.cols} columns{d.ownerName ? ` · Owner: ${d.ownerName}` : ''}
+                  </div>
+                  {note && (
+                    <div style={{ fontSize: 11.5, marginTop: 2, color: certStatus === 'rejected' ? 'var(--rose)' : 'var(--emerald)' }}>
+                      {certStatus === 'rejected' ? `Rejected: ${note}` : `Admin note: ${note}`}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                <button className="btn btn-secondary btn-sm" disabled={loadingId !== null || deletingId !== null} onClick={() => load(d.id)}>
+                  {loadingId === d.id ? 'Loading…' : (isOwner ? 'Load' : 'View')}
+                </button>
+                {isOwner && (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    disabled={loadingId !== null || deletingId !== null || isPending}
+                    title={isPending ? 'Cannot delete while awaiting admin certification' : 'Delete dataset'}
+                    onClick={() => remove(d)}
+                  >
+                    {deletingId === d.id ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-              <button className="btn btn-secondary btn-sm" disabled={loadingId !== null || deletingId !== null} onClick={() => load(d.id)}>
-                {loadingId === d.id ? 'Loading…' : 'Load'}
-              </button>
-              <button className="btn btn-danger btn-sm" disabled={loadingId !== null || deletingId !== null} onClick={() => remove(d)}>
-                {deletingId === d.id ? 'Deleting…' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -261,9 +288,17 @@ function OverviewTab() {
           </div>
           <div className="target-row">
             <label>Target column (for modeling)</label>
-            <select className="select-box" value={state.targetColumn || ''} onChange={(e) => dispatch({ type: 'SET_TARGET_COLUMN', col: e.target.value })}>
+            <select
+              className="select-box"
+              disabled={state.savedDatasetReadOnly || state.datasetCertification.status === 'pending'}
+              value={state.targetColumn || ''}
+              onChange={(e) => dispatch({ type: 'SET_TARGET_COLUMN', col: e.target.value })}
+            >
               {state.columns.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
+            {state.savedDatasetReadOnly && (
+              <div className="section-sub" style={{ marginTop: 4 }}>Read-only teammate dataset — target column cannot be edited.</div>
+            )}
             {state.targetColumn && state.dtypes[state.targetColumn] && state.dtypes[state.targetColumn].unique !== 2 && (
               <div className="target-warn">This column has {state.dtypes[state.targetColumn].unique} unique values — classification needs exactly 2.</div>
             )}
@@ -331,7 +366,7 @@ function OverviewTab() {
 }
 
 function CleaningTab() {
-  const { state, dispatch, hasData, toast, isSolo } = useApp();
+  const { state, dispatch, hasData, toast, isSolo, refreshRoleData } = useApp();
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -342,7 +377,12 @@ function CleaningTab() {
       </div></div>
     );
   }
+  const lockedPending = !isSolo() && state.datasetCertification.status === 'pending';
+  const lockedReadOnly = Boolean(state.savedDatasetReadOnly);
+
   const runStep = (key) => {
+    if (lockedReadOnly) { toast('Teammate datasets are read-only.'); return; }
+    if (lockedPending) { toast('Dataset is locked while awaiting admin certification.'); return; }
     const idx = STEP_ORDER.indexOf(key);
     for (let i = 0; i < idx; i++) {
       if (state.cleaningStatus[STEP_ORDER[i]] !== 'done') { toast(`Run "${STEP_ORDER[i]}" first.`); return; }
@@ -356,25 +396,34 @@ function CleaningTab() {
   const status = state.cleaningStatus;
   const allDone = STEP_ORDER.every((k) => status[k] === 'done');
 
+  const payloadFromState = () => ({
+    fileName: state.fileName,
+    columns: state.columns,
+    data: state.data,
+    dtypes: state.dtypes,
+    targetColumn: state.targetColumn,
+    before: state.before,
+    cleaningStatus: state.cleaningStatus,
+    cleaningDetails: state.cleaningDetails,
+    preScaleData: state.preScaleData,
+    preScaleColumns: state.preScaleColumns,
+  });
+
   // Persists the cleaned dataset to MongoDB. Only possible once every
   // cleaning step is done — the backend enforces this too.
-  const saveDataset = async () => {
+  const saveDataset = async (alsoSubmit = false) => {
     setSaving(true);
     try {
-      const { dataset } = await datasetsApi.create({
-        fileName: state.fileName,
-        columns: state.columns,
-        data: state.data,
-        dtypes: state.dtypes,
-        targetColumn: state.targetColumn,
-        before: state.before,
-        cleaningStatus: state.cleaningStatus,
-        cleaningDetails: state.cleaningDetails,
-        preScaleData: state.preScaleData,
-        preScaleColumns: state.preScaleColumns,
-      });
-      dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
-      toast('Dataset saved.');
+      const { dataset } = await datasetsApi.create(payloadFromState());
+      let finalDataset = dataset;
+      if (alsoSubmit && !isSolo()) {
+        const subRes = await datasetsApi.submitCertification(dataset.id);
+        finalDataset = subRes.dataset;
+        dispatch({ type: 'SUBMIT_CERTIFICATION' });
+      }
+      dispatch({ type: 'SET_SAVED_DATASET_ID', id: finalDataset.id, certification: finalDataset.certification });
+      refreshRoleData();
+      toast(alsoSubmit && !isSolo() ? 'Dataset saved and submitted for admin certification.' : 'Dataset saved.');
     } catch (err) {
       toast(err.message || 'Could not save dataset.');
     } finally {
@@ -386,9 +435,14 @@ function CleaningTab() {
     if (!state.savedDatasetId) { toast('Save the dataset first.'); return; }
     setSubmitting(true);
     try {
+      // Sync latest cleaned rows/target first if the dataset was previously rejected
+      if (state.datasetCertification.status === 'rejected') {
+        await datasetsApi.update(state.savedDatasetId, payloadFromState());
+      }
       const { dataset } = await datasetsApi.submitCertification(state.savedDatasetId);
       dispatch({ type: 'SUBMIT_CERTIFICATION' });
       dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
+      refreshRoleData();
       toast('Submitted for certification.');
     } catch (err) {
       toast(err.message || 'Could not submit for certification.');
@@ -418,33 +472,68 @@ function CleaningTab() {
       </div>
 
       <div className="clean-side">
+        {lockedReadOnly && (
+          <div className="target-warn" style={{ marginBottom: 14 }}>
+            Viewing teammate dataset (read-only). Editing, saving, and certification actions are disabled.
+          </div>
+        )}
         <div className="clean-side-head">
           <h3>{STEP_META[active].title}</h3>
           {status[active] !== 'done'
-            ? <button className="btn btn-primary btn-sm" onClick={() => runStep(active)}>Run Step</button>
+            ? <button className="btn btn-primary btn-sm" disabled={lockedReadOnly || lockedPending} onClick={() => runStep(active)}>Run Step</button>
             : <span className="pill pill-emerald">Complete</span>}
         </div>
         {!detail && status[active] !== 'done' && <p style={{ fontSize: 13, color: 'var(--text-soft)' }}>{STEP_META[active].sub}. Run this step to see live results computed from your dataset.</p>}
         {detail && renderDetail(active, detail)}
 
-        {allDone && (
+        {allDone && !lockedReadOnly && (
           <div style={{ marginTop: 20, paddingTop: 20, borderTop: '1px solid var(--border-soft)' }}>
             {!state.savedDatasetId ? (
-              <button className="btn btn-primary" style={{ width: '100%' }} disabled={saving} onClick={saveDataset}>
-                {saving ? 'Saving…' : 'Save Dataset'}
-              </button>
+              isSolo() ? (
+                <button className="btn btn-primary" style={{ width: '100%' }} disabled={saving} onClick={() => saveDataset(false)}>
+                  {saving ? 'Saving…' : 'Save Dataset'}
+                </button>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <button className="btn btn-primary" style={{ width: '100%' }} disabled={saving} onClick={() => saveDataset(true)}>
+                    {saving ? 'Saving & Submitting…' : 'Save & Submit for Certification'}
+                  </button>
+                  <button className="btn btn-secondary" style={{ width: '100%' }} disabled={saving} onClick={() => saveDataset(false)}>
+                    Save as Draft Only
+                  </button>
+                </div>
+              )
             ) : isSolo() ? (
               <div className="pill pill-emerald"><IconCheck style={{ width: 11, height: 11 }} />Saved — ready to train (solo accounts skip approval)</div>
             ) : (
               <>
                 {state.datasetCertification.status === 'draft' && (
-                  <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting} onClick={submitForCertification}>
-                    {submitting ? 'Submitting…' : 'Submit for Certification'}
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="section-sub">Saved as Draft. Submit this dataset to an Admin for certification before requesting analysis.</div>
+                    <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting} onClick={submitForCertification}>
+                      {submitting ? 'Submitting…' : 'Submit for Certification'}
+                    </button>
+                  </div>
                 )}
-                {state.datasetCertification.status === 'pending' && <div className="pill pill-amber">Awaiting admin certification</div>}
-                {state.datasetCertification.status === 'certified' && <div className="pill pill-emerald">Certified — ready for analysis requests</div>}
-                {state.datasetCertification.status === 'rejected' && <div className="target-warn" style={{ marginTop: 0 }}>Rejected: {state.datasetCertification.rejectionReason}</div>}
+                {state.datasetCertification.status === 'pending' && <div className="pill pill-amber">Awaiting admin certification (locked)</div>}
+                {state.datasetCertification.status === 'certified' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="pill pill-emerald">Certified — ready for analysis requests</div>
+                    {state.datasetCertification.reviewNote && (
+                      <div style={{ fontSize: 12, color: 'var(--emerald)' }}>Admin Note: {state.datasetCertification.reviewNote}</div>
+                    )}
+                  </div>
+                )}
+                {state.datasetCertification.status === 'rejected' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="target-warn" style={{ marginTop: 0 }}>
+                      Rejected: {state.datasetCertification.rejectionReason || state.datasetCertification.reviewNote || 'Changes requested'}
+                    </div>
+                    <button className="btn btn-primary" style={{ width: '100%' }} disabled={submitting} onClick={submitForCertification}>
+                      {submitting ? 'Resubmitting…' : 'Resubmit for Certification'}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

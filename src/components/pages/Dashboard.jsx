@@ -3,6 +3,7 @@ import { currentStats, timeAgo } from '../../lib/dataUtils';
 import {
   IconDatabase, IconColumns, IconAlert, IconTarget, IconEmptyBox,
   IconCheck, IconCrown, IconZap, IconArrowRight, IconSparkle,
+  IconUsers, IconTeams, IconShield, IconReports,
 } from '../Icons';
 import AnimatedNumber from '../AnimatedNumber';
 
@@ -51,6 +52,63 @@ function certLabel(status) {
   return { draft: 'Draft', pending: 'Pending Review', certified: 'Certified', rejected: 'Rejected' }[status] || 'Draft';
 }
 
+function buildAdminActivity({ certificationQueue, analysisRequestQueue, reportsList, users }) {
+  const events = [];
+
+  (certificationQueue || []).forEach((c) => {
+    if (c.submittedAt) {
+      events.push({
+        ts: new Date(c.submittedAt).getTime(),
+        text: `${c.owner} submitted "${c.name}" for dataset certification`,
+      });
+    }
+    if (c.reviewedAt && (c.status === 'certified' || c.status === 'rejected')) {
+      events.push({
+        ts: new Date(c.reviewedAt).getTime(),
+        text: `${c.reviewedByName || 'Admin'} ${c.status === 'certified' ? 'certified' : 'rejected'} dataset "${c.name}"`,
+      });
+    }
+  });
+
+  (analysisRequestQueue || []).forEach((r) => {
+    if (r.submittedAt || r.createdAt) {
+      events.push({
+        ts: new Date(r.submittedAt || r.createdAt).getTime(),
+        text: `${r.owner} submitted completed ${r.modelName || r.requestedModel || 'analysis'} (Report & Visuals) on "${r.name}" for approval`,
+      });
+    }
+    if (r.reviewedAt && (r.status === 'approved' || r.status === 'rejected')) {
+      events.push({
+        ts: new Date(r.reviewedAt).getTime(),
+        text: `${r.reviewedByName || 'Admin'} ${r.status} analysis & reports on "${r.name}"`,
+      });
+    }
+  });
+
+  (reportsList || []).forEach((rep) => {
+    if (rep.createdAt) {
+      events.push({
+        ts: new Date(rep.createdAt).getTime(),
+        text: `${rep.ownerName || 'Analyst'} saved a ${rep.type === 'dashboard' ? 'visual dashboard' : 'PDF report'} for "${rep.datasetName || rep.title || 'Dataset'}"`,
+      });
+    }
+  });
+
+  (users || []).forEach((u) => {
+    if (u.createdAt) {
+      events.push({
+        ts: new Date(u.createdAt).getTime(),
+        text: `Account created for ${u.name} (${u.role === 'admin' ? 'Admin' : 'Analyst'})`,
+      });
+    }
+  });
+
+  return events
+    .filter((e) => Number.isFinite(e.ts) && e.ts > 0)
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 10);
+}
+
 export default function Dashboard({ goPage }) {
   const { state, hasData, isReady, hasModel, currentTeam, currentUser, isSolo, isPro, isEnterprise } = useApp();
 
@@ -59,19 +117,26 @@ export default function Dashboard({ goPage }) {
   function UserDashboard() {
     const st = hasData() ? currentStats(state.data, state.columns, state.dtypes) : null;
     const team = currentTeam();
-    const leader = team ? state.users.find((u) => u.id === team.leaderId) : null;
+    const leaderName = team?.leader?.name || null;
     const solo = isSolo();
+    const unassignedTeamAnalyst = !solo && !state.authUser?.teamId;
     const user = currentUser();
     const firstName = (state.authUser?.name || user?.name || 'Analyst').split(' ')[0];
     const plan = state.plan || 'free';
     const modelsUnlocked = isPro() ? 10 : 5;
     const rowLimitLabel = isEnterprise() ? 'Unlimited' : isPro() ? '500,000' : '10,000';
 
+    const savedDatasetsCount = (state.datasetsList || []).length;
+    const certifiedDatasetsCount = (state.datasetsList || []).filter((d) => d.certification?.status === 'certified').length;
+    const pendingReqsCount = (state.myRequests || []).filter((r) => r.status === 'pending').length;
+    const completedAnalysesCount = (state.myRequests || []).filter((r) => r.status === 'completed').length + (hasModel() ? 1 : 0);
+    const savedReportsCount = (state.reportsList || []).length;
+
     const certSub = solo
       ? 'Solo accounts skip admin approval'
       : (state.datasetCertification.status === 'rejected'
         ? (state.datasetCertification.rejectionReason || 'See Cleaning tab for details')
-        : (!hasData() ? 'Upload a dataset to begin' : 'Submit from the Cleaning tab once ready'));
+        : (state.datasetCertification.reviewNote || (!hasData() ? 'Upload a dataset to begin' : 'Submit from the Cleaning tab once ready')));
 
     const steps = [
       {
@@ -110,6 +175,12 @@ export default function Dashboard({ goPage }) {
 
     return (
       <div>
+        {unassignedTeamAnalyst && (
+          <div className="target-warn" style={{ marginBottom: 16 }}>
+            You are registered as a Team Analyst, but you are not assigned to any team yet. Ask your organization administrator to assign you to a team so you can collaborate on datasets and reports.
+          </div>
+        )}
+
         <div className="hero-card">
           <div className="hero-content">
             <div className="hero-eyebrow">
@@ -123,7 +194,7 @@ export default function Dashboard({ goPage }) {
             <div className="hero-chips">
               <span className="hero-chip"><IconSparkle /> {modelsUnlocked} ML Algorithms</span>
               <span className="hero-chip"><IconDatabase /> {rowLimitLabel} Row Limit</span>
-              <span className="hero-chip"><IconCheck /> {solo ? 'Instant Solo Mode' : 'Team Governance'}</span>
+              <span className="hero-chip"><IconCheck /> {solo ? 'Instant Solo Mode' : (team ? `Team: ${team.name}` : 'Team Workspace')}</span>
             </div>
             <div className="hero-actions">
               <button className="btn btn-lg hero-btn-light" onClick={() => goPage('datasets', 'upload')}>
@@ -244,7 +315,12 @@ export default function Dashboard({ goPage }) {
           {solo ? (
             <MiniInfoCard label="Account Type" value="Solo Workspace" sub="No team, no approval steps" onClick={() => goPage('settings')} />
           ) : (
-            <MiniInfoCard label="My Team" value={team ? team.name : '—'} sub={'Team leader: ' + (leader ? leader.name : '—')} />
+            <MiniInfoCard
+              label="My Team"
+              value={team ? team.name : 'Not assigned'}
+              sub={team ? ('Team leader: ' + (leaderName || '—')) : 'Contact admin to join a team'}
+              onClick={() => goPage('datasets', 'upload')}
+            />
           )}
           <MiniInfoCard
             label="Active Template"
@@ -255,28 +331,20 @@ export default function Dashboard({ goPage }) {
         </div>
 
         <div className="grid grid-4" style={{ marginTop: 'var(--sp-3)' }}>
-          {solo ? (
-            <>
-              <SmallStatCard label="Ready to Train" val={hasData() && isReady() ? 1 : 0} />
-              <SmallStatCard label="Certified Datasets" val={state.datasetCertification.status === 'certified' ? 1 : 0} />
-              <SmallStatCard label="Saved to Cloud" val={state.savedDatasetId ? 1 : 0} />
-              <SmallStatCard label="Completed Analyses" val={hasModel() ? 1 : 0} />
-            </>
-          ) : (
-            <>
-              <SmallStatCard label="Datasets Awaiting Certification" val={state.datasetCertification.status === 'pending' ? 1 : 0} />
-              <SmallStatCard label="Certified Datasets" val={state.datasetCertification.status === 'certified' ? 1 : 0} />
-              <SmallStatCard label="Pending Analysis Requests" val={state.analysisRequest.status === 'pending' ? 1 : 0} />
-              <SmallStatCard label="Completed Analyses" val={hasModel() ? 1 : 0} />
-            </>
-          )}
+          <SmallStatCard label="Saved Datasets" val={savedDatasetsCount} />
+          <SmallStatCard label="Certified Datasets" val={certifiedDatasetsCount} />
+          <SmallStatCard label={solo ? 'Models Ready' : 'Pending Approvals'} val={solo ? (hasData() && isReady() ? 1 : 0) : pendingReqsCount} />
+          <SmallStatCard label="Saved Reports" val={savedReportsCount} />
         </div>
 
-        {!solo && (
-          <div style={{ marginTop: 'var(--sp-3)' }}>
-            <MiniInfoCard label="Certification Status" value={certLabel(state.datasetCertification.status)} sub={certSub} onClick={() => goPage('datasets', 'cleaning')} />
-          </div>
-        )}
+        <div className="grid grid-2" style={{ marginTop: 'var(--sp-3)' }}>
+          <SmallStatCard label="Completed Analyses" val={completedAnalysesCount} />
+          {!solo ? (
+            <MiniInfoCard label="Current Dataset Status" value={certLabel(state.datasetCertification.status)} sub={certSub} onClick={() => goPage('datasets', 'cleaning')} />
+          ) : (
+            <MiniInfoCard label="Analysis History" value="Saved Reports & Visuals" sub="Review past PDF reports & dashboards" onClick={() => goPage('reports')} />
+          )}
+        </div>
       </div>
     );
   }
@@ -284,35 +352,64 @@ export default function Dashboard({ goPage }) {
   function AdminDashboard() {
     const totalUsers = state.users.length;
     const totalTeams = state.teams.length;
-    const totalTemplates = state.templates.length;
+    const totalDatasets = (state.datasetsList || []).length;
     const pendingCert = state.certificationQueue.filter((c) => c.status === 'pending').length;
+    const certifiedDatasets = state.certificationQueue.filter((c) => c.status === 'certified').length;
     const pendingReq = state.analysisRequestQueue.filter((r) => r.status === 'pending').length;
-    const maxDatasets = Math.max(1, ...state.teams.map((t) => t.stats.datasets || 1));
+    const completedAnalyses = state.analysisRequestQueue.filter((r) => r.status === 'approved' || r.status === 'completed').length;
+    const savedReports = state.reportsList.length;
+
+    const maxDatasets = Math.max(1, ...state.teams.map((t) => t.stats?.datasets || 0));
+    const recentEvents = buildAdminActivity(state);
 
     return (
       <div>
         <div className="hero-card">
           <div className="hero-content">
-            <div className="hero-eyebrow"><span className="live-dot" /> Organization overview</div>
+            <div className="hero-eyebrow"><span className="live-dot" /> Organization Overview</div>
             <div className="hero-title">Admin Control Center</div>
-            <div className="hero-desc">Manage teams, review dataset certifications, and approve analysis requests across the organization.</div>
+            <div className="hero-desc">Govern users and teams, certify analyst datasets, approve completed analysis reports &amp; visuals, and browse archives.</div>
             <div className="hero-chips">
-              <span className="hero-chip"><IconDatabase /> {totalUsers} Active Users</span>
+              <span className="hero-chip"><IconUsers /> {totalUsers} Organization Users</span>
               <span className="hero-chip"><IconAlert /> {pendingCert} Pending Certifications</span>
-              <span className="hero-chip"><IconTarget /> {pendingReq} Pending Requests</span>
+              <span className="hero-chip"><IconTarget /> {pendingReq} Pending Approvals</span>
             </div>
             <div className="hero-actions">
               <button className="btn btn-lg hero-btn-light" onClick={() => goPage('certification')}>Review Certifications</button>
-              <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('requests')}>Review Requests</button>
+              <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('requests')}>Review Approvals</button>
             </div>
           </div>
         </div>
 
+        {/* Real Organization Stat Cards */}
         <div className="stat-row">
-          <StatCard Icon={IconDatabase} label="Total Users" num={totalUsers} bg="var(--gradient-soft)" color="var(--teal)" />
-          <StatCard Icon={IconColumns} label="Teams" num={totalTeams} bg="var(--emerald-bg)" color="var(--emerald)" />
+          <StatCard Icon={IconUsers} label="Total Users" num={totalUsers} bg="var(--gradient-soft)" color="var(--teal)" />
+          <StatCard Icon={IconTeams} label="Teams" num={totalTeams} bg="var(--emerald-bg)" color="var(--emerald)" />
+          <StatCard Icon={IconDatabase} label="Total Datasets" num={totalDatasets} bg="var(--gradient-soft)" color="var(--teal)" />
+          <StatCard Icon={IconShield} label="Certified Datasets" num={certifiedDatasets} bg="var(--emerald-bg)" color="var(--emerald)" />
+        </div>
+
+        <div className="stat-row">
           <StatCard Icon={IconAlert} label="Pending Certifications" num={pendingCert} bg="var(--amber-bg)" color="var(--amber)" />
-          <StatCard Icon={IconTarget} label="Pending Requests" num={pendingReq} bg="var(--rose-bg)" color="var(--rose)" />
+          <StatCard Icon={IconTarget} label="Pending Approvals" num={pendingReq} bg="var(--rose-bg)" color="var(--rose)" />
+          <StatCard Icon={IconCheck} label="Approved Analyses" num={completedAnalyses} bg="var(--gradient-soft)" color="var(--teal)" />
+          <StatCard Icon={IconReports} label="Saved Reports" num={savedReports} bg="var(--amber-bg)" color="var(--amber)" />
+        </div>
+
+        {/* Clickable Pending Shortcuts */}
+        <div className="grid grid-2" style={{ marginBottom: 'var(--sp-3)' }}>
+          <MiniInfoCard
+            label="Pending Dataset Certifications"
+            value={`${pendingCert} dataset${pendingCert === 1 ? '' : 's'} waiting`}
+            sub="Review missing-value stats, preview rows & approve or reject"
+            onClick={() => goPage('certification')}
+          />
+          <MiniInfoCard
+            label="Pending Analysis Approvals"
+            value={`${pendingReq} submission${pendingReq === 1 ? '' : 's'} waiting`}
+            sub="Inspect completed analysis metrics, PDF Report & Visual Report"
+            onClick={() => goPage('requests')}
+          />
         </div>
 
         <div className="grid grid-2">
@@ -320,42 +417,57 @@ export default function Dashboard({ goPage }) {
             <div className="panel-head">
               <div>
                 <div className="section-title">Teams Overview</div>
-                <div className="section-sub">{totalTemplates} templates published across the org</div>
+                <div className="section-sub">{totalTeams} active team{totalTeams === 1 ? '' : 's'} in the organization</div>
               </div>
-              <button className="btn btn-secondary btn-sm" onClick={() => goPage('teams')}>All Teams</button>
+              <button className="btn btn-secondary btn-sm" onClick={() => goPage('teams')}>Manage Teams</button>
             </div>
-            {state.teams.map((t) => (
-              <div className="dataset-mini" key={t.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div className="proj-icon"><IconEmptyBox /></div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>{t.name}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>{t.stats.datasets} datasets · {t.stats.completedAnalyses} analyses</div>
-                  </div>
-                  {t.stats.pendingCert > 0 && <span className="pill pill-amber">{t.stats.pendingCert} pending</span>}
-                </div>
-                <div className="perf-track">
-                  <div className="perf-fill" style={{ width: `${Math.round((t.stats.datasets / maxDatasets) * 100)}%` }} />
-                </div>
+            {state.teams.length === 0 ? (
+              <div className="empty-state" style={{ padding: '24px 10px' }}>
+                <p>No teams yet. Create your first team from the Teams page.</p>
               </div>
-            ))}
+            ) : (
+              state.teams.map((t) => (
+                <div className="dataset-mini" key={t.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div className="proj-icon"><IconTeams /></div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{t.name}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>
+                        {t.stats?.datasets || 0} datasets · {t.stats?.completedAnalyses || 0} analyses · {t.stats?.reports || 0} reports
+                      </div>
+                    </div>
+                    {(t.stats?.pendingCert || 0) > 0 && <span className="pill pill-amber">{t.stats.pendingCert} pending</span>}
+                  </div>
+                  <div className="perf-track">
+                    <div className="perf-fill" style={{ width: `${Math.round(((t.stats?.datasets || 0) / maxDatasets) * 100)}%` }} />
+                  </div>
+                </div>
+              ))
+            )}
           </div>
+
           <div className="card" style={{ padding: 20 }}>
             <div className="panel-head">
               <div>
-                <div className="section-title">Admin Activity</div>
-                <div className="section-sub">Recent moderation actions</div>
+                <div className="section-title">Recent Organization Activity</div>
+                <div className="section-sub">Live timeline across users, certifications, requests &amp; reports</div>
               </div>
             </div>
-            {state.adminActivityFeed.map((a, i) => (
-              <div className="activity-row" key={i}>
-                <div className="activity-dot"><IconCheck /></div>
-                <div>
-                  <div className="activity-text">{a.text}</div>
-                  <div className="activity-time">{timeAgo(a.ts)}</div>
-                </div>
+            {recentEvents.length === 0 ? (
+              <div className="empty-state" style={{ padding: '24px 10px' }}>
+                <p>No organization activity recorded yet.</p>
               </div>
-            ))}
+            ) : (
+              recentEvents.map((a, i) => (
+                <div className="activity-row" key={i}>
+                  <div className="activity-dot"><IconCheck /></div>
+                  <div>
+                    <div className="activity-text">{a.text}</div>
+                    <div className="activity-time">{timeAgo(a.ts)}</div>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

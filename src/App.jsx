@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { AppProvider, useApp } from './state/store';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
-import Toasts from './components/Toasts';
+import Toasts, { NotificationPopups } from './components/Toasts';
 import AmbientBackdrop from './components/AmbientBackdrop';
 import Dashboard from './components/pages/Dashboard';
 import Datasets from './components/pages/Datasets';
@@ -16,27 +16,68 @@ import Certification from './components/pages/Certification';
 import Requests from './components/pages/Requests';
 import Settings from './components/pages/Settings';
 import Pricing from './components/pages/Pricing';
-import Login from './components/Login';
+import Login, { ForcePasswordChange } from './components/Login';
 
 const NAV_DEFS = {
   user: ['dashboard', 'datasets', 'templates', 'analyses', 'reports', 'visuals', 'settings'],
-  admin: ['dashboard', 'users', 'teams', 'templates', 'certification', 'requests', 'reports', 'visuals', 'settings'],
+  admin: ['dashboard', 'users', 'teams', 'certification', 'requests', 'reports', 'visuals', 'settings'],
 };
 const PAGE_DEFAULT_SUB = { datasets: 'upload', analyses: 'models' };
 
+function readRequestedPage() {
+  const hash = (window.location.hash || '').replace(/^#\/?/, '').trim();
+  const path = (window.location.pathname || '').replace(/^\/+/, '').trim();
+  const raw = hash || path;
+  if (!raw) return null;
+  const first = raw.split('/')[0].toLowerCase();
+  return first || null;
+}
+
 function Shell() {
   const { state } = useApp();
-  const [page, setPage] = useState('dashboard');
+  const validPages = useMemo(
+    () => (state.role === 'admin' ? NAV_DEFS.admin : [...NAV_DEFS.user, 'pricing']),
+    [state.role]
+  );
+
+  const [page, setPage] = useState(() => {
+    const req = readRequestedPage();
+    return req && validPages.includes(req) ? req : 'dashboard';
+  });
   const [subs, setSubs] = useState({ datasets: 'upload', analyses: 'models' });
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
-  const validPages = [...(NAV_DEFS[state.role] || NAV_DEFS.user), 'pricing'];
   const activePage = validPages.includes(page) ? page : 'dashboard';
 
+  useEffect(() => {
+    const enforceRoute = () => {
+      const req = readRequestedPage();
+      if (req && !validPages.includes(req)) {
+        setPage('dashboard');
+        if (window.location.hash) {
+          window.history.replaceState(null, '', '#dashboard');
+        }
+      } else if (req && validPages.includes(req)) {
+        setPage(req);
+      }
+    };
+    enforceRoute();
+    window.addEventListener('hashchange', enforceRoute);
+    window.addEventListener('popstate', enforceRoute);
+    return () => {
+      window.removeEventListener('hashchange', enforceRoute);
+      window.removeEventListener('popstate', enforceRoute);
+    };
+  }, [validPages]);
+
   const goPage = (p, sub) => {
-    setPage(p);
-    if (PAGE_DEFAULT_SUB[p]) {
-      setSubs((s) => ({ ...s, [p]: sub || s[p] || PAGE_DEFAULT_SUB[p] }));
+    const next = validPages.includes(p) ? p : 'dashboard';
+    setPage(next);
+    if (window.location.hash !== `#${next}`) {
+      window.history.replaceState(null, '', `#${next}`);
+    }
+    if (PAGE_DEFAULT_SUB[next]) {
+      setSubs((s) => ({ ...s, [next]: sub || s[next] || PAGE_DEFAULT_SUB[next] }));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -75,6 +116,7 @@ function Shell() {
         </div>
       </div>
       <Toasts />
+      <NotificationPopups goPage={goPage} />
     </div>
   );
 }
@@ -110,5 +152,6 @@ function Gate() {
   }, [state.accent]);
 
   if (!state.authed) return <Login />;
+  if (state.authUser?.mustChangePassword) return <ForcePasswordChange />;
   return <Shell />;
 }

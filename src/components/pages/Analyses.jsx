@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../state/store';
 import { trainAll, QUICK_MODELS, ALL_MODELS } from '../../lib/ml';
-import { analysisRequestsApi } from '../../lib/api';
+import { computeDashboard } from '../../lib/dashboardUtils';
+import { analysisRequestsApi, datasetsApi, reportsApi } from '../../lib/api';
 import { useAi } from '../../lib/useAi';
 import { IconEmptyBox, IconCheck, IconClock, IconSparkle, IconLock } from '../Icons';
 import AnimatedNumber from '../AnimatedNumber';
@@ -20,81 +21,125 @@ const MODEL_INFO = {
   'Neural Network': { desc: 'A small neural network that learns combinations of columns through a hidden layer of 8 units.', reason: 'One hidden layer trained with the Adam optimizer and light regularization, kept small so it trains in moments.' },
 };
 
-// Determines whether the current user is actually allowed to train right now.
-// Solo accounts always are (once cleaning is done). Team accounts additionally
-// need: dataset saved -> certified by an admin -> analysis request approved.
+// Pre-training gate:
+// - Solo accounts can train as soon as cleaning is finished.
+// - Team accounts can train as soon as their dataset is saved and certified by an Admin.
+// Once training finishes, PDF Report + Visual Dashboard are generated and sent to Admin for Analysis Approval.
 function useAnalysisGate() {
-  const { state } = useApp();
-  const [status, setStatus] = useState('loading'); // loading | solo | unsaved | uncertified | none | pending | approved | rejected
+  const { state, dispatch } = useApp();
+  const [status, setStatus] = useState('loading'); // loading | solo | unsaved | uncertified | certified
   const [request, setRequest] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    if (state.accountType === 'solo') { setStatus('solo'); return; }
-    if (!state.savedDatasetId) { setStatus('unsaved'); return; }
-    if (state.datasetCertification.status !== 'certified') { setStatus('uncertified'); return; }
+    if (state.accountType === 'solo') { setStatus('solo'); setRequest(null); return; }
+    if (!state.savedDatasetId) { setStatus('unsaved'); setRequest(null); return; }
 
-    setStatus('loading');
     let cancelled = false;
-    analysisRequestsApi.mine()
-      .then(({ requests }) => {
+    const syncAndCheck = async () => {
+      let certStatus = state.datasetCertification.status;
+      if (certStatus !== 'certified') {
+        try {
+          const { dataset } = await datasetsApi.get(state.savedDatasetId);
+          if (cancelled) return;
+          if (dataset?.certification?.status && dataset.certification.status !== certStatus) {
+            certStatus = dataset.certification.status;
+            dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
+          }
+        } catch {
+          // keep local certification status
+        }
+      }
+
+      if (certStatus !== 'certified') {
+        if (!cancelled) { setStatus('uncertified'); setRequest(null); }
+        return;
+      }
+
+      if (!cancelled) setStatus('certified');
+      try {
+        const { requests } = await analysisRequestsApi.mine();
         if (cancelled) return;
-        const mine = requests.find((r) => r.datasetId === state.savedDatasetId);
+        const mine = requests.find((r) => String(r.datasetId) === String(state.savedDatasetId));
         setRequest(mine || null);
-        setStatus(mine ? mine.status : 'none');
-      })
-      .catch(() => { if (!cancelled) setStatus('none'); });
+      } catch {
+        if (!cancelled) setRequest(null);
+      }
+    };
+
+    syncAndCheck();
     return () => { cancelled = true; };
-  }, [state.accountType, state.savedDatasetId, state.datasetCertification.status, refreshKey]);
+  }, [state.accountType, state.savedDatasetId, state.datasetCertification.status, refreshKey, dispatch]);
 
   return { status, request, refetch: () => setRefreshKey((k) => k + 1) };
 }
 
-function AnalysisGateNotice({ status, request, refetch }) {
-  const { state, toast } = useApp();
+function AnalysisGateNotice({ status, refetch }) {
+  const { state, dispatch, toast, refreshRoleData } = useApp();
   const [submitting, setSubmitting] = useState(false);
 
-  if (status === 'unsaved') return <Empty text="Save your cleaned dataset from Datasets → Cleaning before requesting analysis." />;
+  const submitForCertFromHere = async () => {
+    if (!state.savedDatasetId) return;
+    setSubmitting(true);
+    try {
+      const { dataset } = await datasetsApi.submitCertification(state.savedDatasetId);
+      dispatch({ type: 'SUBMIT_CERTIFICATION' });
+      dispatch({ type: 'SET_SAVED_DATASET_ID', id: dataset.id, certification: dataset.certification });
+      refreshRoleData();
+      toast('Dataset submitted for admin certification.');
+      refetch();
+    } catch (err) {
+      toast(err.message || 'Could not submit dataset for certification.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (state.savedDatasetReadOnly) {
+    return <Empty title="Read-Only Team Dataset" text="This is a teammate's dataset opened in read-only mode. Only the dataset owner can run analyses on it." />;
+  }
+
+  if (status === 'unsaved') {
+    return <Empty title="Dataset Not Saved Yet" text="Save & submit your cleaned dataset from Datasets → Cleaning before running analysis." />;
+  }
 
   if (status === 'uncertified') {
     const certStatus = state.datasetCertification.status;
-    if (certStatus === 'pending') return <Empty text="This dataset is awaiting admin certification. You'll be able to request analysis once it's approved." />;
-    if (certStatus === 'rejected') return <Empty text={`This dataset was rejected: ${state.datasetCertification.rejectionReason || 'no reason given'}. Fix the issues and resubmit from Datasets → Cleaning.`} />;
-    return <Empty text="Submit this dataset for certification from Datasets → Cleaning before requesting analysis." />;
-  }
-
-  if (status === 'loading') return <Empty text="Checking analysis request status…" />;
-
-  if (status === 'none') {
-    const submit = async () => {
-      setSubmitting(true);
-      try {
-        const tpl = state.templates.find((t) => t.id === state.selectedTemplateId);
-        await analysisRequestsApi.create({ datasetId: state.savedDatasetId, templateId: tpl?.id || null, templateName: tpl?.name || null });
-        toast('Analysis request submitted — an admin will review it shortly.');
-        refetch();
-      } catch (err) {
-        toast(err.message || 'Could not submit analysis request.');
-      } finally {
-        setSubmitting(false);
-      }
-    };
+    if (certStatus === 'pending') {
+      return (
+        <Empty
+          title="Awaiting Admin Certification"
+          text="Your dataset has been submitted for certification. Once an administrator certifies it, model training unlocks automatically."
+          action={
+            <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 12 }} onClick={refetch}>
+              Refresh Status
+            </button>
+          }
+        />
+      );
+    }
+    if (certStatus === 'rejected') {
+      return (
+        <Empty
+          title="Dataset Certification Rejected"
+          text={`Admin note: ${state.datasetCertification.rejectionReason || state.datasetCertification.reviewNote || 'no reason given'}. Fix the issues and resubmit from Datasets → Cleaning.`}
+        />
+      );
+    }
     return (
-      <div className="card"><div className="empty-state">
-        <IconEmptyBox />
-        <h3>Ready to request analysis</h3>
-        <p>Your dataset is certified. Submit a request so an admin can unlock model training.</p>
-        <button className="btn btn-primary" style={{ marginTop: 12 }} disabled={submitting} onClick={submit}>
-          {submitting ? 'Submitting…' : 'Request Analysis'}
-        </button>
-      </div></div>
+      <Empty
+        title="Submit Dataset for Certification"
+        text="Your cleaned dataset is saved as a Draft. Submit it for Admin certification first to unlock model training."
+        action={
+          <button type="button" className="btn btn-primary" style={{ marginTop: 14 }} disabled={submitting} onClick={submitForCertFromHere}>
+            {submitting ? 'Submitting…' : 'Submit for Certification'}
+          </button>
+        }
+      />
     );
   }
 
-  if (status === 'pending') return <Empty text="Your analysis request is awaiting admin approval." />;
-  if (status === 'rejected') return <Empty text={`Your analysis request was rejected: ${request?.rejectionReason || 'no reason given'}.`} />;
-
-  return null; // 'approved' — caller renders the normal tab content
+  return null;
 }
 
 export default function Analyses({ sub, goSub }) {
@@ -111,22 +156,31 @@ export default function Analyses({ sub, goSub }) {
       </div>
       {tab === 'models' && <ModelsTab goSub={goSub} gate={gate} />}
       {tab === 'training' && <TrainingTab goSub={goSub} gate={gate} />}
-      {tab === 'results' && <ResultsTab goSub={goSub} />}
+      {tab === 'results' && <ResultsTab goSub={goSub} gate={gate} />}
       {tab === 'explain' && <ExplainTab />}
       {tab === 'insights' && <InsightsTab />}
     </div>
   );
 }
 
-function Empty({ text }) {
-  return <div className="card"><div className="empty-state"><IconEmptyBox /><h3>Nothing to show yet</h3><p>{text}</p></div></div>;
+function Empty({ title = 'Nothing to show yet', text, action = null }) {
+  return (
+    <div className="card">
+      <div className="empty-state">
+        <IconEmptyBox />
+        <h3>{title}</h3>
+        <p>{text}</p>
+        {action}
+      </div>
+    </div>
+  );
 }
 
 function ModelsTab({ goSub, gate }) {
-  const { isReady, hasData, isFree } = useApp();
+  const { state, isReady, hasData, isFree } = useApp();
   if (!hasData()) return <Empty text="Upload a CSV from Datasets → Upload before training a model." />;
   if (!isReady()) return <Empty text="Finish the Cleaning pipeline (Datasets → Cleaning) and mark the dataset ready before training." />;
-  if (gate.status !== 'solo' && gate.status !== 'approved') return <AnalysisGateNotice {...gate} />;
+  if (state.savedDatasetReadOnly || (gate.status !== 'solo' && gate.status !== 'certified')) return <AnalysisGateNotice {...gate} />;
 
   return (
     <div>
@@ -157,8 +211,91 @@ function ModelsTab({ goSub, gate }) {
   );
 }
 
+async function publishAnalysisReports(state, bestModel, trainedOnRows, isSoloUser, noteText = '') {
+  if (!state.savedDatasetId || !bestModel) return { pdfReport: null, visualReport: null, approval: null };
+  const reportData = state.preScaleData && state.preScaleData.length ? state.preScaleData : state.data;
+  const reportColumns = state.preScaleColumns && state.preScaleColumns.length ? state.preScaleColumns : state.columns;
+  const dash = computeDashboard(reportData, reportColumns, state.dtypes, state.targetColumn);
+  const approvalStatus = isSoloUser ? 'approved' : 'pending';
+  const mainResult = `${(bestModel.metrics.accuracy * 100).toFixed(1)}% accuracy`;
+  const missingCount = state.before?.missing ?? 0;
+  const dupCount = state.before?.duplicates ?? 0;
+
+  const narrative = [
+    `This report summarizes "${state.fileName}", a dataset containing ${state.data.length.toLocaleString()} rows and ${state.columns.length} columns. During cleaning, ${missingCount.toLocaleString()} missing values and ${dupCount.toLocaleString()} duplicate rows were processed, and the dataset has been prepared for analysis.`,
+    ...(dash.ok && Array.isArray(dash.insights) ? dash.insights : []),
+    `A ${bestModel.name} model was trained on ${trainedOnRows.toLocaleString()} rows to predict "${state.targetColumn || '—'}", achieving ${mainResult}, ${(bestModel.metrics.precision * 100).toFixed(1)}% precision, ${(bestModel.metrics.recall * 100).toFixed(1)}% recall, and an F1 score of ${(bestModel.metrics.f1 * 100).toFixed(1)}%.`,
+  ];
+
+  let visualReport = null;
+  let pdfReport = null;
+  let approval = null;
+
+  if (dash.ok) {
+    try {
+      const vRes = await reportsApi.save({
+        type: 'dashboard',
+        datasetId: state.savedDatasetId,
+        title: `${state.fileName || 'Dataset'} — Visual Dashboard`,
+        datasetName: state.fileName,
+        targetColumn: dash.targetColumn || state.targetColumn,
+        kpis: dash.kpis,
+        charts: dash.charts,
+        insights: dash.insights,
+        approvalStatus,
+      });
+      visualReport = vRes.report;
+    } catch {
+      // non-fatal
+    }
+  }
+
+  try {
+    const pRes = await reportsApi.save({
+      type: 'pdf',
+      datasetId: state.savedDatasetId,
+      title: `${state.fileName || 'Dataset'} — ${bestModel.name}`,
+      datasetName: state.fileName,
+      modelName: bestModel.name,
+      mainResult,
+      targetColumn: state.targetColumn,
+      metrics: { ...bestModel.metrics, trainedOnRows },
+      kpis: dash.ok ? dash.kpis : [],
+      charts: dash.ok ? dash.charts : [],
+      narrative,
+      cleaningSummary: state.cleaningStatus,
+      approvalStatus,
+    });
+    pdfReport = pRes.report;
+  } catch {
+    // non-fatal
+  }
+
+  if (!isSoloUser) {
+    try {
+      const aRes = await analysisRequestsApi.create({
+        datasetId: state.savedDatasetId,
+        pdfReportId: pdfReport?.id || null,
+        visualReportId: visualReport?.id || null,
+        targetColumn: state.targetColumn,
+        requestedModel: bestModel.name,
+        modelName: bestModel.name,
+        mainResult,
+        metrics: bestModel.metrics,
+        trainedOnRows,
+        purposeNote: noteText || `Completed ${bestModel.name} (${mainResult}) on ${trainedOnRows.toLocaleString()} rows.`,
+      });
+      approval = aRes.request;
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return { pdfReport, visualReport, approval };
+}
+
 function TrainingTab({ goSub, gate }) {
-  const { state, dispatch, isReady, hasData, isFree, toast } = useApp();
+  const { state, dispatch, isReady, hasData, isFree, isSolo, toast, refreshRoleData } = useApp();
   const [error, setError] = useState(null);
   // Small files can afford every model; large ones default to the faster set (the person can still switch).
   const [mode, setMode] = useState(() => (state.data.length <= 600 && !isFree() ? 'full' : 'quick'));
@@ -176,6 +313,15 @@ function TrainingTab({ goSub, gate }) {
       const result = await trainAll(state.data, state.columns, state.targetColumn, logFn, progressFn, { models: mode === 'full' ? ALL_MODELS : QUICK_MODELS });
       dispatch({ type: 'TRAINING_DONE', payload: result });
       dispatch({ type: 'LOG_ACTIVITY', text: `Training complete — best model ${result.bestModel.name} at ${(result.bestModel.metrics.accuracy * 100).toFixed(1)}% accuracy` });
+      if (state.savedDatasetId) {
+        const solo = isSolo();
+        await publishAnalysisReports(state, result.bestModel, result.trainedOnRows, solo);
+        gate.refetch();
+        if (!solo) {
+          toast('Analysis complete! Report & Visual Report sent to Admin for approval.');
+        }
+      }
+      refreshRoleData();
       setTimeout(() => goSub('results'), 400);
     } catch (e) {
       setError(e.message);
@@ -186,8 +332,7 @@ function TrainingTab({ goSub, gate }) {
 
   if (!hasData()) return <Empty text="Upload a CSV before starting training." />;
   if (!isReady()) return <Empty text="Finish the Cleaning pipeline before training." />;
-  // Guards direct navigation to this tab too, so a team account can't jump straight to Training without approval.
-  if (gate.status !== 'solo' && gate.status !== 'approved') return <AnalysisGateNotice {...gate} />;
+  if (state.savedDatasetReadOnly || (gate.status !== 'solo' && gate.status !== 'certified')) return <AnalysisGateNotice {...gate} />;
 
   const { running, progress, log } = state.training;
   const circumference = 2 * Math.PI * 78;
@@ -261,14 +406,68 @@ function TrainingTab({ goSub, gate }) {
   );
 }
 
-function ResultsTab({ goSub }) {
-  const { state, hasModel } = useApp();
+function ResultsTab({ goSub, gate }) {
+  const { state, hasModel, isSolo, toast, refreshRoleData } = useApp();
+  const [submittingApproval, setSubmittingApproval] = useState(false);
+  const [note, setNote] = useState('');
+
   if (!hasModel()) return <Empty text="Train your models from the Training tab to see results here." />;
   const best = state.bestModel;
   const maxAcc = Math.max(...state.trainedModels.map((m) => m.metrics.accuracy), 0.0001);
+  const solo = isSolo();
+  const approval = gate?.request;
+
+  const resendForApproval = async () => {
+    setSubmittingApproval(true);
+    try {
+      await publishAnalysisReports(state, best, state.trainedOnRows, false, note.trim());
+      gate?.refetch();
+      refreshRoleData();
+      toast('Report & Visual Report sent to Admin for approval.');
+    } catch (err) {
+      toast(err.message || 'Could not send for approval.');
+    } finally {
+      setSubmittingApproval(false);
+    }
+  };
 
   return (
     <div>
+      {!solo && state.savedDatasetId && (
+        <div className="card" style={{ padding: 18, marginBottom: 16 }}>
+          <div className="panel-head" style={{ marginBottom: 8 }}>
+            <div>
+              <div className="section-title" style={{ fontSize: 15 }}>Admin Analysis Approval</div>
+              <div className="section-sub">Your completed PDF Report and Visual Report are sent to your administrator for review.</div>
+            </div>
+            <span className={'pill ' + (approval?.status === 'approved' ? 'pill-emerald' : approval?.status === 'rejected' ? 'pill-rose' : 'pill-amber')}>
+              {approval?.status === 'approved' ? 'Approved' : approval?.status === 'rejected' ? 'Rejected' : 'Pending Admin Approval'}
+            </span>
+          </div>
+          {approval?.status === 'rejected' && (
+            <div className="target-warn" style={{ marginBottom: 10 }}>
+              Rejected by Admin: {approval.rejectionReason || approval.reviewNotes || 'Please review and resubmit.'}
+            </div>
+          )}
+          {approval?.status === 'approved' && approval.reviewNotes && (
+            <div style={{ fontSize: 12.5, color: 'var(--emerald)', marginBottom: 10 }}>
+              Admin Note: {approval.reviewNotes}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="select-box"
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder="Optional note for Admin (e.g. model findings or adjustments)…"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary btn-sm" disabled={submittingApproval} onClick={resendForApproval}>
+              {submittingApproval ? 'Sending…' : (approval ? 'Resend Report & Visuals for Approval' : 'Send Report & Visuals for Approval')}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="result-hero">
         <div>
           <div className="result-hero-label">Best Model</div>
