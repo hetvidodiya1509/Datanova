@@ -394,6 +394,18 @@ function reducer(state, action) {
 
     case 'SET_SERVER_NOTIFICATIONS': {
       const serverList = (action.notifications || []).map((n) => ({ ...n, server: true }));
+      const prevServer = state.notifications.filter((n) => n.server);
+      const unchanged =
+        serverList.length === prevServer.length
+        && serverList.every((n, i) =>
+          prevServer[i]
+          && prevServer[i].id === n.id
+          && prevServer[i].ts === n.ts
+          && prevServer[i].read === n.read
+          && prevServer[i].message === n.message
+        );
+      if (unchanged) return state;
+
       const localOnly = state.notifications.filter((n) => !n.server);
       const merged = [...serverList, ...localOnly]
         .sort((a, b) => (b.ts || 0) - (a.ts || 0))

@@ -51,8 +51,21 @@ export default function Sidebar({ page, goPage, collapsed, onHide }) {
     : (state.accountType === 'solo' ? 'Analyst · Solo' : (u?.roleTitle ? `${u.roleTitle} · Team` : 'Analyst'));
   const initials = getInitials(profileName);
 
-  const plan = state.role === 'admin' ? (state.plan || 'enterprise') : (state.plan || 'free');
-  const planInfo = PLAN_COPY[plan] || PLAN_COPY.free;
+  const isAdmin = state.role === 'admin';
+  const plan = state.plan || 'free';
+  const planInfo = isAdmin
+    ? (plan === 'enterprise'
+        ? {
+            badge: 'Enterprise',
+            title: 'Enterprise Active',
+            desc: 'Unlimited scale & team governance.',
+          }
+        : {
+            badge: PLAN_COPY[plan]?.badge || 'Free Plan',
+            title: "Let's upgrade to the Enterprise plan!",
+            desc: 'Unlock unlimited scale & team governance.',
+          })
+    : (PLAN_COPY[plan] || PLAN_COPY.free);
   const workspaceLabel = state.role === 'admin'
     ? 'Admin Console'
     : (state.accountType === 'solo' ? 'Solo Workspace' : 'Team Workspace');
@@ -95,23 +108,21 @@ export default function Sidebar({ page, goPage, collapsed, onHide }) {
 
       <div className="sidebar-spacer" />
 
-      {state.role !== 'admin' && (
-        <button
-          type="button"
-          className={'sidebar-cta' + (page === 'pricing' ? ' active' : '')}
-          onClick={() => goPage('pricing')}
-          title="View subscription plans"
-        >
-          <div className="sidebar-cta-top">
-            <span className="sidebar-plan-badge">
-              {plan === 'free' ? <IconZap /> : <IconCrown />}
-              {planInfo.badge}
-            </span>
-          </div>
-          <h4>{planInfo.title}</h4>
-          <p>{planInfo.desc}</p>
-        </button>
-      )}
+      <button
+        type="button"
+        className={'sidebar-cta' + (page === 'pricing' ? ' active' : '')}
+        onClick={() => goPage('pricing')}
+        title={isAdmin ? 'Upgrade to Enterprise plan' : 'View subscription plans'}
+      >
+        <div className="sidebar-cta-top">
+          <span className="sidebar-plan-badge">
+            {plan === 'free' ? <IconZap /> : <IconCrown />}
+            {planInfo.badge}
+          </span>
+        </div>
+        <h4>{planInfo.title}</h4>
+        <p>{planInfo.desc}</p>
+      </button>
 
       <div className="profile-block">
         <button

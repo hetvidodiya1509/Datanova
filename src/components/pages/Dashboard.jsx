@@ -6,6 +6,7 @@ import {
   IconUsers, IconTeams, IconShield, IconReports,
 } from '../Icons';
 import AnimatedNumber from '../AnimatedNumber';
+import NovaRobot from '../NovaRobot';
 
 function StatCard({ Icon, label, num, decimals = 0, suffix = '', bg, color }) {
   return (
@@ -110,14 +111,15 @@ function buildAdminActivity({ certificationQueue, analysisRequestQueue, reportsL
 }
 
 export default function Dashboard({ goPage }) {
-  const { state, hasData, isReady, hasModel, currentTeam, currentUser, isSolo, isPro, isEnterprise } = useApp();
-
+  const { state } = useApp();
   return state.role === 'admin' ? <AdminDashboard goPage={goPage} /> : <UserDashboard goPage={goPage} />;
+}
 
-  function UserDashboard() {
-    const st = hasData() ? currentStats(state.data, state.columns, state.dtypes) : null;
-    const team = currentTeam();
-    const leaderName = team?.leader?.name || null;
+function UserDashboard({ goPage }) {
+  const { state, hasData, isReady, hasModel, currentTeam, currentUser, isSolo, isPro, isEnterprise } = useApp();
+  const st = hasData() ? currentStats(state.data, state.columns, state.dtypes) : null;
+  const team = currentTeam();
+  const leaderName = team?.leader?.name || null;
     const solo = isSolo();
     const unassignedTeamAnalyst = !solo && !state.authUser?.teamId;
     const user = currentUser();
@@ -182,29 +184,32 @@ export default function Dashboard({ goPage }) {
         )}
 
         <div className="hero-card">
-          <div className="hero-content">
-            <div className="hero-eyebrow">
-              <span className="live-dot" />
-              <span>{hasData() ? `${state.fileName} loaded — ${st.rows.toLocaleString()} rows` : 'In-Browser ML Studio Ready'}</span>
+          <div className="hero-card-inner">
+            <div className="hero-content">
+              <div className="hero-eyebrow">
+                <span className="live-dot" />
+                <span>{hasData() ? `${state.fileName} loaded — ${st.rows.toLocaleString()} rows` : 'In-Browser ML Studio Ready'}</span>
+              </div>
+              <div className="hero-title">Good to see you, {firstName} 👋</div>
+              <div className="hero-desc">
+                Upload raw CSV data, run the guided 7-step cleaning pipeline, and train up to {modelsUnlocked} machine learning models live in your browser.
+              </div>
+              <div className="hero-chips">
+                <span className="hero-chip"><IconSparkle /> {modelsUnlocked} ML Algorithms</span>
+                <span className="hero-chip"><IconDatabase /> {rowLimitLabel} Row Limit</span>
+                <span className="hero-chip"><IconCheck /> {solo ? 'Instant Solo Mode' : (team ? `Team: ${team.name}` : 'Team Workspace')}</span>
+              </div>
+              <div className="hero-actions">
+                <button className="btn btn-lg hero-btn-light" onClick={() => goPage('datasets', 'upload')}>
+                  <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4" /><path d="M6 10l6-6 6 6" /><path d="M4 20h16" /></svg>
+                  {hasData() ? 'Load Another CSV' : 'Upload Dataset'}
+                </button>
+                <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('analyses', 'models')}>
+                  {hasModel() ? 'View Trained Models' : 'Explore ML Models'}
+                </button>
+              </div>
             </div>
-            <div className="hero-title">Good to see you, {firstName} 👋</div>
-            <div className="hero-desc">
-              Upload raw CSV data, run the guided 7-step cleaning pipeline, and train up to {modelsUnlocked} machine learning models live in your browser.
-            </div>
-            <div className="hero-chips">
-              <span className="hero-chip"><IconSparkle /> {modelsUnlocked} ML Algorithms</span>
-              <span className="hero-chip"><IconDatabase /> {rowLimitLabel} Row Limit</span>
-              <span className="hero-chip"><IconCheck /> {solo ? 'Instant Solo Mode' : (team ? `Team: ${team.name}` : 'Team Workspace')}</span>
-            </div>
-            <div className="hero-actions">
-              <button className="btn btn-lg hero-btn-light" onClick={() => goPage('datasets', 'upload')}>
-                <svg viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16V4" /><path d="M6 10l6-6 6 6" /><path d="M4 20h16" /></svg>
-                {hasData() ? 'Load Another CSV' : 'Upload Dataset'}
-              </button>
-              <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('analyses', 'models')}>
-                {hasModel() ? 'View Trained Models' : 'Explore ML Models'}
-              </button>
-            </div>
+            <NovaRobot />
           </div>
         </div>
 
@@ -347,10 +352,11 @@ export default function Dashboard({ goPage }) {
         </div>
       </div>
     );
-  }
+}
 
-  function AdminDashboard() {
-    const totalUsers = state.users.length;
+function AdminDashboard({ goPage }) {
+  const { state } = useApp();
+  const totalUsers = state.users.length;
     const totalTeams = state.teams.length;
     const totalDatasets = (state.datasetsList || []).length;
     const pendingCert = state.certificationQueue.filter((c) => c.status === 'pending').length;
@@ -365,19 +371,22 @@ export default function Dashboard({ goPage }) {
     return (
       <div>
         <div className="hero-card">
-          <div className="hero-content">
-            <div className="hero-eyebrow"><span className="live-dot" /> Organization Overview</div>
-            <div className="hero-title">Admin Control Center</div>
-            <div className="hero-desc">Govern users and teams, certify analyst datasets, approve completed analysis reports &amp; visuals, and browse archives.</div>
-            <div className="hero-chips">
-              <span className="hero-chip"><IconUsers /> {totalUsers} Organization Users</span>
-              <span className="hero-chip"><IconAlert /> {pendingCert} Pending Certifications</span>
-              <span className="hero-chip"><IconTarget /> {pendingReq} Pending Approvals</span>
+          <div className="hero-card-inner">
+            <div className="hero-content">
+              <div className="hero-eyebrow"><span className="live-dot" /> Organization Overview</div>
+              <div className="hero-title">Admin Control Center</div>
+              <div className="hero-desc">Govern users and teams, certify analyst datasets, approve completed analysis reports &amp; visuals, and browse archives.</div>
+              <div className="hero-chips">
+                <span className="hero-chip"><IconUsers /> {totalUsers} Organization Users</span>
+                <span className="hero-chip"><IconAlert /> {pendingCert} Pending Certifications</span>
+                <span className="hero-chip"><IconTarget /> {pendingReq} Pending Approvals</span>
+              </div>
+              <div className="hero-actions">
+                <button className="btn btn-lg hero-btn-light" onClick={() => goPage('certification')}>Review Certifications</button>
+                <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('requests')}>Review Approvals</button>
+              </div>
             </div>
-            <div className="hero-actions">
-              <button className="btn btn-lg hero-btn-light" onClick={() => goPage('certification')}>Review Certifications</button>
-              <button className="btn btn-lg hero-btn-outline" onClick={() => goPage('requests')}>Review Approvals</button>
-            </div>
+            <NovaRobot />
           </div>
         </div>
 
@@ -472,7 +481,6 @@ export default function Dashboard({ goPage }) {
         </div>
       </div>
     );
-  }
 }
 
 function ActivityList() {

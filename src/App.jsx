@@ -4,6 +4,7 @@ import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import Toasts, { NotificationPopups } from './components/Toasts';
 import AmbientBackdrop from './components/AmbientBackdrop';
+import PointerEffects from './components/PointerEffects';
 import Dashboard from './components/pages/Dashboard';
 import Datasets from './components/pages/Datasets';
 import Analyses from './components/pages/Analyses';
@@ -36,7 +37,7 @@ function readRequestedPage() {
 function Shell() {
   const { state } = useApp();
   const validPages = useMemo(
-    () => (state.role === 'admin' ? NAV_DEFS.admin : [...NAV_DEFS.user, 'pricing']),
+    () => [...(state.role === 'admin' ? NAV_DEFS.admin : NAV_DEFS.user), 'pricing'],
     [state.role]
   );
 
@@ -124,6 +125,7 @@ function Shell() {
 export default function App() {
   return (
     <AppProvider>
+      <PointerEffects />
       <Gate />
     </AppProvider>
   );
@@ -138,7 +140,7 @@ function Gate() {
 
   useEffect(() => {
     const palettes = [
-      { teal: '#0F9C8F', cyan: '#22D3EE' },
+      { teal: '#0F9C8F', cyan: '#22D3C4' },
       { teal: '#1B8A5A', cyan: '#8CD97A' },
       { teal: '#C05B37', cyan: '#F0A34E' },
       { teal: '#C13B4E', cyan: '#F0788E' },

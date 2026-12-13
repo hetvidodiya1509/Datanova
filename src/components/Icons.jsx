@@ -25,7 +25,19 @@ export const IconEmptyBox = (p) => (<svg {...base} {...p}><path d="M14 2H6a2 2 0
 export const IconChevron = (p) => (<svg {...base} {...p}><path d="M9 18l6-6-6-6" /></svg>);
 export const IconDot = (p) => (<svg {...base} {...p}><circle cx="12" cy="12" r="10" /></svg>);
 export const IconMoon = (p) => (<svg {...base} {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" /></svg>);
-export const IconSun = (p) => (<svg {...base} {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /></svg>);
+export const IconSun = (p) => (
+  <svg {...base} {...p}>
+    <circle cx="12" cy="12" r="4.5" />
+    <path d="M12 2.5v2.5" />
+    <path d="M12 19v2.5" />
+    <path d="M2.5 12h2.5" />
+    <path d="M19 12h2.5" />
+    <path d="M5.28 5.28l1.77 1.77" />
+    <path d="M18.72 5.28l-1.77 1.77" />
+    <path d="M5.28 18.72l1.77-1.77" />
+    <path d="M18.72 18.72l-1.77-1.77" />
+  </svg>
+);
 export const IconCrown = (p) => (<svg {...base} {...p}><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7z" /><circle cx="12" cy="19" r="1" /></svg>);
 export const IconZap = (p) => (<svg {...base} {...p}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>);
 export const IconBuilding = (p) => (<svg {...base} {...p}><rect x="4" y="2" width="16" height="20" rx="2" /><path d="M9 22v-4h6v4" /><path d="M8 6h.01" /><path d="M16 6h.01" /><path d="M8 10h.01" /><path d="M16 10h.01" /><path d="M8 14h.01" /><path d="M16 14h.01" /></svg>);
